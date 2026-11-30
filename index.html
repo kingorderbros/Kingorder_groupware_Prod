@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.52', calendar: '1.0.8', date: '2026-11-27' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.53', calendar: '1.0.8', date: '2026-11-30' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -20743,17 +20743,19 @@ const QUOTE_TEMPLATES = [
                 const firstDay = new Date(year, month, 1).getDay();
                 const daysInMonth = new Date(year, month + 1, 0).getDate();
 
+                let cellsHtml = '';   // 칸마다 innerHTML += 대신 모아서 한 번에 (2026-11-30 속도)
                 for (let i = firstDay; i > 0; i--) {
-                    grid.innerHTML += renderDayCell(year, month, 1 - i, false);
+                    cellsHtml += renderDayCell(year, month, 1 - i, false);
                 }
                 for (let d = 1; d <= daysInMonth; d++) {
-                    grid.innerHTML += renderDayCell(year, month, d, true);
+                    cellsHtml += renderDayCell(year, month, d, true);
                 }
                 const totalCells = firstDay + daysInMonth;
                 const remainingCells = (7 - (totalCells % 7)) % 7;
                 for (let i = 1; i <= remainingCells; i++) {
-                    grid.innerHTML += renderDayCell(year, month + 1, i, false);
+                    cellsHtml += renderDayCell(year, month + 1, i, false);
                 }
+                grid.innerHTML += cellsHtml;
 
             } else if (currentCalendarView === 'week') {
                 const startOfWeek = new Date(year, month, date - dayOfWeek);
@@ -20764,9 +20766,11 @@ const QUOTE_TEMPLATES = [
                 grid.className = 'grid grid-cols-7 auto-rows-fr bg-gray-200 gap-px';
                 if (dayHeader) dayHeader.style.display = '';
 
+                let cellsHtml = '';
                 for (let i = 0; i < 7; i++) {
-                    grid.innerHTML += renderDayCell(startOfWeek.getFullYear(), startOfWeek.getMonth(), startOfWeek.getDate() + i, true);
+                    cellsHtml += renderDayCell(startOfWeek.getFullYear(), startOfWeek.getMonth(), startOfWeek.getDate() + i, true);
                 }
+                grid.innerHTML += cellsHtml;
 
             } else if (currentCalendarView === 'day') {
                 const days = ['일', '월', '화', '수', '목', '금', '토'];
@@ -41152,6 +41156,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const CUST_ROW_LIMIT = 200;
             const total = filteredCustomers.length;
             const shown = filteredCustomers.slice(0, CUST_ROW_LIMIT);
+            const rowsHtml = [];   // 줄마다 innerHTML += 하면 표 전체를 매번 다시 만들어 느림 → 모아서 한 번에 넣기 (2026-11-30 속도)
             shown.forEach(customer => {
                 let typeColor = 'bg-gray-100 text-gray-700';
                 if(customer.type === '잠재고객') typeColor = 'bg-blue-100 text-blue-700';
@@ -41164,7 +41169,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 if(customer.grade === 'Gold') gradeColor = 'text-yellow-600 font-bold';
                 if(customer.grade === 'Silver') gradeColor = 'text-gray-400 font-bold';
 
-                tbody.innerHTML += `
+                rowsHtml.push(`
                     <tr class="border-b border-gray-100 hover:bg-gray-50">
                         <td class="p-4 font-mono text-xs text-gray-500">${escapeHtml(customer.bizCode || '-')}</td>
                         <td class="p-4 font-medium">${escapeHtml(customer.name)}</td>
@@ -41191,13 +41196,14 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                             <button onclick="deleteCustomer(${jsArg(customer.id)})" class="text-red-500 hover:text-red-700 mx-1" title="삭제"><i class="fas fa-trash"></i></button>
                         </td>
                     </tr>
-                `;
+                `);
             });
             if (total > shown.length) {
-                tbody.innerHTML += `<tr><td colspan="10" class="p-3 text-center text-sm text-amber-700 bg-amber-50">
+                rowsHtml.push(`<tr><td colspan="10" class="p-3 text-center text-sm text-amber-700 bg-amber-50">
                         전체 <b>${total.toLocaleString()}</b>건 중 <b>${shown.length}</b>건만 표시됩니다. 상단 검색창에서 조건을 좁혀 주세요.
-                    </td></tr>`;
+                    </td></tr>`);
             }
+            tbody.innerHTML = rowsHtml.join('');
         }
 
         let customer360CurrentId = null;
