@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.54', calendar: '1.0.8', date: '2026-11-30' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.55', calendar: '1.0.9', date: '2026-11-30' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -219,6 +219,15 @@
         .calm-cl-tabs button.on { color: #0f172a; font-weight: 700; border-color: #db2777; }
         .calm-cl-head { padding: 12px 16px 4px; font-size: 13px; color: #64748b; }
         .calm-cl-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; text-align: left; }
+        .calm-cl-row { display: flex; align-items: center; padding-left: 12px; }
+        .calm-cl-row .calm-cl-item { padding-left: 10px; min-width: 0; }
+        .calm-cl-chk { width: 26px; height: 26px; border-radius: 999px; border: 2px solid #cbd5e1; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: transparent; font-size: 12px; background: #fff; }
+        .calm-cl-chk.on { background: #db2777; border-color: #db2777; color: #fff; }
+        .calm-cl-hint { color: #94a3b8; font-size: 12px; }
+        .calm-cl-pickbar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid #e5e7eb; box-shadow: 0 -4px 12px rgba(15,23,42,.06); }
+        .calm-cl-pickname { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .calm-cl-pickclear { font-size: 13px; color: #64748b; padding: 8px 6px; flex-shrink: 0; }
+        .calm-cl-pickgo { background: #db2777; color: #fff; font-size: 14px; font-weight: 700; padding: 9px 14px; border-radius: 10px; flex-shrink: 0; }
         .calm-cl-item:active { background: #f8fafc; }
         .calm-cl-tile { width: 60px; height: 60px; border-radius: 14px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 24px; overflow: hidden; }
         .calm-cl-tile img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
@@ -3961,7 +3970,7 @@
                             <button onclick="openPhoneSyncHelp()" class="calm-hide bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 px-3 py-1.5 rounded text-sm transition-colors whitespace-nowrap">
                                 <i class="fas fa-mobile-screen-button mr-1"></i>휴대폰 연동 방법
                             </button>
-                            <select id="calendar-filter-cal" onchange="renderCalendar()" class="py-1.5 px-3 text-sm border border-gray-300 rounded text-gray-700 bg-gray-50 cursor-pointer">
+                            <select id="calendar-filter-cal" onchange="onCalFilterSelect(this.value)" class="py-1.5 px-3 text-sm border border-gray-300 rounded text-gray-700 bg-gray-50 cursor-pointer">
                                 <option value="">전체 캘린더</option>
                                 <!-- JS 동적 렌더링 (CALENDARS) -->
                             </select>
@@ -20148,10 +20157,34 @@ const QUOTE_TEMPLATES = [
             sel.dataset.filled = '1';
         }
 
+        // 여러 캘린더 함께 보기 (2026-11-30 다니엘님 — 예: 팀별 + 전사일정 동시 선택)
+        // calPickedIds 가 비어 있으면 전체 캘린더. 셀렉트 값은 1개면 그 캘린더, 2개 이상이면 '__multi'.
+        let calPickedIds = [];
+        function calFilterIds() { return calPickedIds.slice(); }
+        function calFilterHas(id) { return !calPickedIds.length || calPickedIds.includes(id); }
+        function calSetPicked(ids) {
+            calPickedIds = CALENDARS.map(c => c.id).filter(id => (ids || []).includes(id));   // 캘린더 정의 순서로
+            const sel = document.getElementById('calendar-filter-cal'); if (!sel) return;
+            fillCalendarFilterSelect();
+            let multi = sel.querySelector('option[value="__multi"]');
+            if (calPickedIds.length > 1) {
+                if (!multi) { multi = document.createElement('option'); multi.value = '__multi'; sel.appendChild(multi); }
+                multi.textContent = calPickedIds.map(id => getCalendar(id).short).join(' + ');
+                sel.value = '__multi';
+            } else {
+                if (multi) multi.remove();
+                sel.value = calPickedIds[0] || '';
+            }
+        }
+        function onCalFilterSelect(v) {
+            if (v !== '__multi') calSetPicked(v ? [v] : []);
+            renderCalendar();
+        }
+
         // 범례 — 캘린더별 건수를 보여주고, 클릭하면 해당 캘린더만 필터링합니다.
         // 건수는 **지금 보고 있는 달**(ym = 'YYYY-MM')의 일정만 셉니다 — 전체 누적이 아니라 그 달 누적 (2026-10-14)
         //   (생일은 앞뒤 해까지 만들어 두지만 달로 거르면 그 해 것만 남습니다)
-        function renderCalendarLegend(visibleSchedules, activeId, ym) {
+        function renderCalendarLegend(visibleSchedules, activeIds, ym) {
             const el = document.getElementById('calendar-legend');
             if (!el) return;
             const inMonth = visibleSchedules.filter(s => String(s.date || '').slice(0, 7) === ym);
@@ -20160,9 +20193,9 @@ const QUOTE_TEMPLATES = [
             const calmNames = !isCalendarMode() || calmFilterPrefs().names !== false;
             const chips = CALENDARS.filter(c => !isCalendarMode() || calmCalShown(c.id)).map(c => {
                 const count = inMonth.filter(s => scheduleCalendarId(s) === c.id).length;
-                const on = activeId === c.id;
+                const on = activeIds.includes(c.id);
                 const ring = on ? 'ring-2 ring-offset-1 ring-gray-400' : 'opacity-90 hover:opacity-100';
-                return `<button type="button" onclick="filterCalendarBy(${jsArg(c.id)})" title="${escapeHtml(c.desc)}" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${c.chip} ${ring}">
+                return `<button type="button" onclick="filterCalendarBy(${jsArg(c.id)})" aria-pressed="${on}" title="${escapeHtml(c.desc)} (누르면 함께 보기에 추가 · 다시 누르면 제외)" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${c.chip} ${ring}">
                             <i class="fas ${c.icon}"></i>${calmNames ? escapeHtml(c.name) : ''}
                             <span class="bg-white/70 text-gray-700 rounded-full px-1.5">${count}</span>${newBadge(c.id)}
                         </button>`;
@@ -20170,6 +20203,7 @@ const QUOTE_TEMPLATES = [
             // '전체 보기' — 맨 왼쪽에 항상 둡니다. 어느 캘린더를 골랐든 누르면 전체 캘린더로 (UAT 2026-10-08)
             // 건수는 위 칩과 같은 기준(그 달 일정)으로 합칩니다.
             const total = inMonth.length;
+            const activeId = activeIds.length > 0;
             const allRing = activeId ? 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50' : 'bg-gray-700 text-white ring-2 ring-offset-1 ring-gray-400';
             const all = `<button type="button" onclick="filterCalendarBy('')" title="모든 캘린더의 일정을 표시합니다 (숫자는 ${Number(ym.slice(5))}월 일정 수)" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${allRing}">
                             <i class="fas fa-layer-group"></i>전체 보기
@@ -20180,11 +20214,11 @@ const QUOTE_TEMPLATES = [
             if (typeof calmRenderCalList === 'function' && isCalendarMode()) { calmRenderCalList(fresh); calmSyncCurCal(); }   // 킹오더일정 캘린더 리스트 · 빨간 점 (2026-11-12)
         }
 
-        // 범례 클릭 → 필터 셀렉트와 동기화
-        // 같은 캘린더를 다시 누르면 풀리고, '전체 보기'('')는 언제 눌러도 전체로 돌아갑니다.
+        // 범례 클릭 → 누른 캘린더를 함께 보기에 더하거나 뺍니다 (2026-11-30 다니엘님 — 여러 캘린더 동시 선택)
+        // 모두 빼면 전체, '전체 보기'('')는 언제 눌러도 전체로 돌아갑니다.
         function filterCalendarBy(calId) {
-            const sel = document.getElementById('calendar-filter-cal');
-            if (sel) sel.value = (!calId || sel.value === calId) ? '' : calId;
+            const cur = calFilterIds();
+            calSetPicked(!calId ? [] : cur.includes(calId) ? cur.filter(id => id !== calId) : cur.concat(calId));
             renderCalendar();
         }
 
@@ -20266,11 +20300,10 @@ const QUOTE_TEMPLATES = [
         function daySummarySchedules(dateStr) {
             const scopeInfo = getCalendarScopeFor(currentUserName, currentUserDept, currentUserLevel);
             const deptFilter = (document.getElementById('calendar-filter-dept') || {}).value || '';
-            const calFilter = (document.getElementById('calendar-filter-cal') || {}).value || '';
             return getVisibleSchedules(scopeInfo)
                 .filter(s => s.date === dateStr)
                 .filter(s => !deptFilter || (s.dept || 'sales') === deptFilter)
-                .filter(s => !calFilter || scheduleCalendarId(s) === calFilter)
+                .filter(s => calFilterHas(scheduleCalendarId(s)))
                 .sort(compareScheduleTime);
         }
 
@@ -20733,12 +20766,11 @@ const QUOTE_TEMPLATES = [
             }
             fillCalendarFilterSelect();
             const deptFilter = (document.getElementById('calendar-filter-dept') || {}).value || '';
-            const calFilter = (document.getElementById('calendar-filter-cal') || {}).value || '';
             const visible = getVisibleSchedules(scopeInfo).filter(s => !deptFilter || (s.dept || 'sales') === deptFilter)
                 .filter(s => !isCalendarMode() || calmCalShown(scheduleCalendarId(s)));   // 킹오더일정 — 필터 설정에서 끈 캘린더는 빼고 (2026-11-12)
-            const deptSchedules = visible.filter(s => !calFilter || scheduleCalendarId(s) === calFilter);
+            const deptSchedules = visible.filter(s => calFilterHas(scheduleCalendarId(s)));
             // 범례 건수는 부서 필터까지 반영한 값 (캘린더 필터는 제외 — 클릭 전환용) · 보고 있는 달의 일정만 (2026-10-14)
-            renderCalendarLegend(visible, calFilter, `${year}-${String(month + 1).padStart(2, '0')}`);
+            renderCalendarLegend(visible, calFilterIds(), `${year}-${String(month + 1).padStart(2, '0')}`);
             renderCalFreshBar();
 
             // '구분 관리' 버튼은 편집 권한이 있는 사용자에게만 노출
@@ -20972,10 +21004,9 @@ const QUOTE_TEMPLATES = [
         function calmFreshList() {
             const scopeInfo = getCalendarScopeFor(currentUserName, currentUserDept, currentUserLevel);
             const deptFilter = (document.getElementById('calendar-filter-dept') || {}).value || '';
-            const calFilter = (document.getElementById('calendar-filter-cal') || {}).value || '';
             const seen = new Set();
             return getVisibleSchedules(scopeInfo)
-                .filter(s => (!deptFilter || (s.dept || 'sales') === deptFilter) && (!calFilter || scheduleCalendarId(s) === calFilter))
+                .filter(s => (!deptFilter || (s.dept || 'sales') === deptFilter) && calFilterHas(scheduleCalendarId(s)))
                 .filter(s => scheduleIsNewForMe(s) || scheduleIsChangedForMe(s))
                 .filter(s => { const m = scheduleMasterId(s.id); if (seen.has(m)) return false; seen.add(m); return true; });
         }
@@ -22043,7 +22074,7 @@ const QUOTE_TEMPLATES = [
                 else if (t.checked) delete p.show[t.dataset.filterCal]; else p.show[t.dataset.filterCal] = false;
             });
             // 지금 고른 캘린더(위 줄)를 껐으면 전체로
-            const sel = document.getElementById('calendar-filter-cal'); if (sel && sel.value && p.show[sel.value] === false) sel.value = '';
+            calSetPicked(calFilterIds().filter(id => p.show[id] !== false));
             calmSaveFilterPrefs(p);
             calmFilterPage = 'main'; calmRenderFilterSheet();
         }
@@ -22091,19 +22122,30 @@ const QUOTE_TEMPLATES = [
                 const faces = mem.slice(0, 7).map(calmAvatarHtml).join('') + (mem.length > 7 ? `<span class="calm-cl-more">+${mem.length - 7}</span>` : '');
                 const sub = c.auto ? `<div class="calm-cl-desc">${escapeHtml(c.desc)}</div>` : `<div class="calm-cl-members">${faces}</div>`;
                 const n = counts[c.id] || 0;
-                return `<button type="button" data-cal-item="${c.id}" class="calm-cl-item" onclick="calmPickCalendar(${jsArg(c.id)})">
+                const checked = calmListPick.includes(c.id);
+                return `<div class="calm-cl-row"><button type="button" data-cal-check="${c.id}" class="calm-cl-chk${checked ? ' on' : ''}" role="checkbox" aria-checked="${checked}" aria-label="${escapeHtml(c.name)} 함께 보기 선택" onclick="calmToggleListPick(${jsArg(c.id)})"><i class="fas fa-check"></i></button>
+                <button type="button" data-cal-item="${c.id}" class="calm-cl-item" onclick="calmPickCalendar(${jsArg(c.id)})">
                     ${calmCalTile(c)}
                     <span class="flex-1 min-w-0"><div class="calm-cl-name">${escapeHtml(c.name)}</div>${sub}</span>
                     ${n ? `<span class="calm-cl-new" title="확인하지 않은 일정 ${n}건">New</span>` : ''}
                     <i class="fas fa-chevron-right text-gray-300"></i>
-                </button>`;
+                </button></div>`;
             }).join('');
+            // 여러 캘린더 함께 보기 (2026-11-30 다니엘님) — 왼쪽 동그라미로 선택한 뒤 [함께 보기]
+            const pickNames = calmListPick.map(id => getCalendar(id).short).join(' + ');
+            const pickBar = `<div class="calm-cl-pickbar${calmListPick.length ? '' : ' hidden'}"><span class="calm-cl-pickname">${escapeHtml(pickNames)}</span>
+                <button type="button" class="calm-cl-pickclear" onclick="calmClearListPick()">선택 해제</button>
+                <button type="button" id="calm-cl-pickgo" class="calm-cl-pickgo" onclick="calmPickCalendar(calmListPick.slice())">${calmListPick.length}개 함께 보기</button></div>`;
             box.innerHTML = `<div class="calm-cl-tabs">${CALM_LIST_TABS.map(([id, nm]) => `<button type="button" class="${calmListTab === id ? 'on' : ''}" onclick="calmCalListTab(${jsArg(id)})">${nm}</button>`).join('')}</div>
-                <div class="calm-cl-head">캘린더 (${list.length})</div>${items}`;
+                <div class="calm-cl-head">캘린더 (${list.length}) <span class="calm-cl-hint">· 왼쪽 동그라미를 선택하면 여러 캘린더를 함께 볼 수 있습니다</span></div>${items}${pickBar}`;
         }
         function calmCalListTab(tab) { calmListTab = tab; calmRenderCalList(); }
+        let calmListPick = [];
+        function calmToggleListPick(id) { calmListPick = calmListPick.includes(id) ? calmListPick.filter(x => x !== id) : calmListPick.concat(id); calmRenderCalList(); }
+        function calmClearListPick() { calmListPick = []; calmRenderCalList(); }
         function calmOpenCalList() {
             calmTodayMode = false;
+            calmListPick = calFilterIds().length > 1 ? calFilterIds() : [];   // 이미 함께 보는 중이면 그 선택을 표시
             document.getElementById('sec-calendar-center').classList.add('calm-list-open');
             document.getElementById('calm-callist').classList.remove('hidden');
             calmRenderCalList();
@@ -22116,20 +22158,21 @@ const QUOTE_TEMPLATES = [
         }
         function calmSyncCurCal() {
             const el = document.getElementById('calm-cur-cal'); if (!el) return;
-            const id = (document.getElementById('calendar-filter-cal') || {}).value || '';
-            el.innerHTML = `${escapeHtml(id ? getCalendar(id).name : '전체 캘린더')} <i class="fas fa-caret-down"></i>`;
+            const ids = calFilterIds();
+            const label = !ids.length ? '전체 캘린더' : ids.length === 1 ? getCalendar(ids[0]).name : ids.map(id => getCalendar(id).short).join(' + ');
+            el.innerHTML = `${escapeHtml(label)} <i class="fas fa-caret-down"></i>`;
         }
         // 캘린더를 고르면 그 캘린더 일정만 — 날짜별 목록을 오늘 위치로, 확인하지 않은 일정을 먼저 (2026-11-16 다니엘님)
         function calmPickCalendar(id) {
-            const sel = document.getElementById('calendar-filter-cal');
-            if (sel) { if (!Array.from(sel.options).some(o => o.value === id)) fillCalendarFilterSelect(); sel.value = id; }
+            calmListPick = [];
+            calSetPicked(Array.isArray(id) ? id : [id]);
             calmCloseCalList();
             currentDate = new Date();
             setCalendarView('list');
             calmTodayMode = false; calmSyncBar();
             calmScrollToFreshOrToday();
         }
-        function calmShowAll() { const sel = document.getElementById('calendar-filter-cal'); if (sel) sel.value = ''; calmCloseCalList(); renderCalendar(); }
+        function calmShowAll() { calmListPick = []; calSetPicked([]); calmCloseCalList(); renderCalendar(); }
         // [오늘] — 날짜별 목록(리스트)을 오늘 위치로 엽니다. 설정의 표시 방법은 바꾸지 않습니다 (2026-11-12 다니엘님)
         let calmTodayMode = false;
         function calmShowToday() {
@@ -22560,7 +22603,7 @@ const QUOTE_TEMPLATES = [
             document.getElementById('schedule-form').reset();
             document.getElementById('edit-schedule-id').value = '';
             // 캘린더/부서 필터를 걸어 둔 상태면 그 값을 기본값으로
-            const filterCal = (document.getElementById('calendar-filter-cal') || {}).value || '';
+            const filterCal = calFilterIds()[0] || '';   // 여러 캘린더를 골랐으면 첫 번째
             const calId = fillScheduleCalendarSelect(filterCal || DEFAULT_CALENDAR_ID);
             fillScheduleProgressSelect('');
             applyScheduleCalendarUi(calId);

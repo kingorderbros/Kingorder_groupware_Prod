@@ -237,6 +237,84 @@ srv.listen(PORT, async () => {
         }
 
         // ---------- 11/24 다니엘님: 위쪽 '2026년 11월' 줄까지 고정 — 같이 올라가 몇 월 · 어떤 캘린더인지 안 보이던 것 ----------
+        console.log('[M] 여러 캘린더 함께 보기 — 팀별 + 전사일정 (2026-11-30)');
+        {
+            const m = await openPage(br, base + '?mode=calendar', 390, 800);
+            await m.evaluate(u => enterApp(u), ADMIN);
+            await m.evaluate(() => { schedules.push({ id: 'e2e-co', title: '전사 워크숍', date: ymd(new Date()), startTime: '15:00', endTime: '17:00', calendar: 'company', dept: 'company', salesperson: '정장훈', createdBy: 'daniel@kingorder.co.kr', attendees: [] }); });
+            await m.evaluate(seedSchedules);
+            const r = await m.evaluate(() => {
+                const out = {};
+                const vis = el => !!el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+                const box = document.getElementById('calm-callist');
+                calmOpenCalList();
+                out.barHidden = !vis(box.querySelector('.calm-cl-pickbar'));
+                box.querySelector('[data-cal-check="team"]').click();
+                box.querySelector('[data-cal-check="company"]').click();
+                const bar = box.querySelector('.calm-cl-pickbar');
+                out.bar = vis(bar) && /팀별 \+ 전사/.test(bar.innerText) && /2개 함께 보기/.test(bar.innerText);
+                out.checks = box.querySelectorAll('.calm-cl-chk.on').length === 2;
+                out.fits = box.scrollWidth <= innerWidth + 1;
+                const r1 = box.querySelector('[data-cal-check="team"]').getBoundingClientRect();
+                out.tap = r1.width >= 24 && r1.height >= 24;
+                document.getElementById('calm-cl-pickgo').click();
+                const titles = Array.from(document.querySelectorAll('#cal-grid')).map(g => g.innerText).join(' ');
+                out.titles = /팀 주간회의/.test(titles) && /전사 워크숍/.test(titles) && !/영업 미팅/.test(titles) && !/키오스크 설치/.test(titles);
+                out.cur = (document.getElementById('calm-cur-cal') || {}).innerText || '';
+                out.closed = !vis(box);
+                calmOpenCalList();
+                out.keep = box.querySelectorAll('.calm-cl-chk.on').length === 2;
+                calmShowAll();
+                out.all = calFilterIds().length === 0 && /전체/.test(document.getElementById('calm-cur-cal').innerText);
+                return out;
+            });
+            ok(r.barHidden, '선택 전에는 [함께 보기] 줄 숨김');
+            ok(r.checks && r.bar, '팀별 · 전사일정 동그라미 선택 → "팀별 + 전사 · 2개 함께 보기"');
+            ok(r.tap, '선택 동그라미 크기 24px 이상');
+            ok(r.fits, '리스트 화면 가로 넘침 없음');
+            ok(r.titles && r.closed, '[2개 함께 보기] → 팀별 · 전사 일정만 표시 (영업 · 설치 일정 제외)');
+            ok(/팀별 \+ 전사/.test(r.cur), `위 줄에 고른 캘린더 이름 (얻음 ${r.cur})`);
+            ok(r.keep, '리스트를 다시 열면 고른 캘린더가 선택된 상태');
+            ok(r.all, '전체 캘린더로 돌아가기');
+            ok(m.__errs.length === 0, '스크립트 오류 없음 ' + m.__errs.join(' | '));
+            await m.close();
+        }
+        {
+            const g = await openPage(br, base, 1400, 900);
+            await g.evaluate(u => enterApp(u), ADMIN);
+            await g.evaluate(() => { schedules.push({ id: 'e2e-co', title: '전사 워크숍', date: ymd(new Date()), startTime: '15:00', endTime: '17:00', calendar: 'company', dept: 'company', salesperson: '정장훈', createdBy: 'daniel@kingorder.co.kr', attendees: [] }); });
+            await g.evaluate(seedSchedules);
+            const r = await g.evaluate(() => {
+                const out = {};
+                navigate('calendar-center', document.getElementById('nav-calendar-center'));
+                currentCalendarView = 'month'; renderCalendar();
+                const chip = id => document.querySelector(`#calendar-legend [onclick*="${id}"]`);
+                const gridTxt = () => document.getElementById('cal-grid').innerText;
+                chip('team').click(); chip('company').click();
+                const sel = document.getElementById('calendar-filter-cal');
+                out.sel = sel.value === '__multi' && /팀별 \+ 전사/.test(sel.options[sel.selectedIndex].text);
+                out.pressed = chip('team').getAttribute('aria-pressed') === 'true' && chip('company').getAttribute('aria-pressed') === 'true' && chip('sales-share').getAttribute('aria-pressed') === 'false';
+                out.grid = /팀 주간회의/.test(gridTxt()) && /전사 워크숍/.test(gridTxt()) && !/영업 미팅/.test(gridTxt());
+                out.day = daySummarySchedules(ymd(new Date())).map(s => s.id).sort().join();
+                chip('team').click();
+                out.one = sel.value === 'company' && !/팀 주간회의/.test(gridTxt()) && /전사 워크숍/.test(gridTxt());
+                sel.value = 'install-as'; sel.dispatchEvent(new Event('change'));
+                out.selPick = calFilterIds().join() === 'install-as';
+                document.querySelector('#calendar-legend [onclick="filterCalendarBy(\'\')"]').click();
+                out.all = calFilterIds().length === 0 && sel.value === '';
+                return out;
+            });
+            ok(r.pressed, '그룹웨어 범례 — 팀별 · 전사일정 두 개 눌림 표시');
+            ok(r.sel, '위 선택 칸에 "팀별 + 전사" 표시');
+            ok(r.grid, '월 보기에 팀별 · 전사 일정만');
+            ok(r.day === 'e2e-a,e2e-co', `하루 요약도 같은 기준 (얻음 ${r.day})`);
+            ok(r.one, '다시 누르면 그 캘린더만 빠짐');
+            ok(r.selPick, '선택 칸에서 고르면 그 캘린더 하나만');
+            ok(r.all, '[전체 보기] → 전체 캘린더');
+            ok(g.__errs.length === 0, '스크립트 오류 없음 ' + g.__errs.join(' | '));
+            await g.close();
+        }
+
         console.log('[K] 머리 줄 · 캘린더 줄 · 월 줄 · 요일 줄 고정');
         for (const [tw, th] of [[390, 800], [360, 640], [800, 400]]) {
             const m = await openPage(br, base + '?mode=calendar', tw, th);
