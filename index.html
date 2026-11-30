@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.55', calendar: '1.0.9', date: '2026-11-30' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.56', calendar: '1.0.9', date: '2026-11-30' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -10902,8 +10902,10 @@ const QUOTE_TEMPLATES = [
         // 협업 완료 통보 큐: 완료 처리 시 요청자에게 통보할 알림을 적재
         // ---------- 저장 (2026-09-17) ----------
         // 알림은 Supabase 'notifications' 표에 한 건 = 한 줄로 둡니다 (js/kob-db.js).
-        let collabNotifications = (window.kobDb ? kobDb.rows('notifications') : []);
+        let collabNotifications = (window.kobDb ? kobDb.rows('notifications').filter(x => !isNotiReadRow(x)) : []);
         let collabNotificationsSaved = new Map(collabNotifications.map(x => [x.id, JSON.stringify(x)]));
+        // 사람별 읽음 기록 줄(id 'nread_이름')은 같은 표에 두되 알림 목록에서는 뺍니다 (2026-11-30, v1.1.56 — 아래 '사람별 읽음')
+        function isNotiReadRow(x) { return !!x && String(x.id || '').indexOf('nread_') === 0; }
 
         function saveNotifications() {
             if (!window.kobDb) return;
@@ -10934,7 +10936,7 @@ const QUOTE_TEMPLATES = [
         }
         function reloadNotificationsFromDb() {
             if (!window.kobDb) return;
-            collabNotifications = kobDb.rows('notifications');
+            collabNotifications = kobDb.rows('notifications').filter(x => !isNotiReadRow(x));
             collabNotificationsSaved = new Map(collabNotifications.map(x => [x.id, JSON.stringify(x)]));
             syncNotificationsIdCounter();
             if (typeof refreshNotiBell === 'function') refreshNotiBell();
@@ -10971,7 +10973,8 @@ const QUOTE_TEMPLATES = [
                 if (typeof navigator === 'undefined' || !navigator.serviceWorker || !navigator.serviceWorker.getRegistration) return;
                 const reg = await navigator.serviceWorker.getRegistration();
                 if (!reg || !reg.getNotifications) return;
-                const unread = new Set(myNotifications().filter(n => !n.read).map(n => 'kob-' + n.id));
+                const readIds = myNotiReadIds();
+                const unread = new Set(myNotifications().filter(n => !isNotiRead(n, readIds)).map(n => 'kob-' + n.id));
                 const known = new Set(myNotifications().map(n => 'kob-' + n.id));
                 (await reg.getNotifications()).forEach(x => { if (x.tag && known.has(x.tag) && !unread.has(x.tag)) x.close(); });
             } catch (e) { /* 지원하지 않는 브라우저 */ }
@@ -12838,6 +12841,7 @@ const QUOTE_TEMPLATES = [
             const same = n.id && collabNotifications.find(x => x && x !== n && String(x.id) === String(n.id));
             if (same) return same;
             notiRecentSent.set(dk, { at: nowMs, n });
+            if (n.perUser === undefined) n.perUser = true;   // 부서 · 팀 알림은 사람마다 따로 읽음 (v1.1.56)
             collabNotifications.push(n);
             refreshNotiBell();
             // 받는 사람의 폰 · PC 로도 (2026-09-29 · 9단계 — 끈 종류 · 보낸 사람 자신은 서버가 뺍니다)
@@ -13103,9 +13107,52 @@ const QUOTE_TEMPLATES = [
         // ==================== 우상단 알림함 ====================
         // 마이 대시보드에 흩어져 보이던 알림을 우상단 종 아이콘 한 곳에 모아 두고,
         // 읽지 않은 것이 몇 건인지 숫자로 보여 줍니다. 눌러서 확인하면 숫자가 내려갑니다. (2026-09-05)
-        // 읽음 표시는 알림 자체에 남깁니다(n.read) — 알림은 받는 사람이 정해져 있어 사람마다 갈리지 않습니다.
+        // 읽음 표시: 나 앞으로 온 알림은 알림 자체(n.read), 부서 · 팀 앞으로 함께 보이는 알림은 사람마다 따로 (아래 isNotiRead · v1.1.56)
         function myNotifications() { return notificationsFor(currentUserName, currentUserRole); }
-        function unreadNotiCount() { return myNotifications().filter(n => !n.read).length; }
+        function unreadNotiCount() { return myNotifications().filter(n => !isNotiRead(n)).length; }
+
+        // ---------- 사람별 읽음 (2026-11-30, v1.1.56 · 다니엘님 "부서 알림은 사람마다 따로 읽음 처리") ----------
+        // 받는 사람(toUser)이 정해진 알림은 예전처럼 알림의 read 로, 부서 · 팀 앞으로 함께 보이는 알림은 사람마다 따로 기록합니다.
+        //   · 기록: notifications 표의 'nread_이름' 줄 { type: '_reads', user, ids: [알림 번호 …] } — 사람마다 한 줄이라 서로 덮어쓰지 않고,
+        //     같은 표라 다른 기기(컴퓨터 ↔ 휴대폰)에도 실시간 · 다시 보일 때 다시 받기로 따라옵니다.
+        //   · 예전 알림(perUser 표시 없음)은 예전 기준(누가 읽었으면 읽음)을 그대로 둡니다 — 바꾸는 순간 지난 알림이 모두 '안 읽음'으로 보이지 않게.
+        const NOTI_READ_PREFIX = 'nread_';
+        const NOTI_READ_MAX = 3000;
+        const notiReadRowId = (name) => NOTI_READ_PREFIX + String(name || '');
+        function myNotiReadIds() {
+            if (!window.kobDb || !currentUserName) return new Set();
+            const row = kobDb.get('notifications', notiReadRowId(currentUserName));
+            return new Set((row && Array.isArray(row.ids)) ? row.ids.map(String) : []);
+        }
+        function isNotiRead(n, readIds) {
+            if (!n) return true;
+            if (n.toUser && n.toUser === currentUserName) return !!n.read;
+            if ((readIds || myNotiReadIds()).has(String(n.id))) return true;
+            return !n.perUser && !!n.read;
+        }
+        function addMyNotiReads(ids) {
+            if (!window.kobDb || !currentUserName || !ids.length) return;
+            const id = notiReadRowId(currentUserName);
+            const row = kobDb.get('notifications', id);
+            const cur = (row && Array.isArray(row.ids)) ? row.ids.map(String) : [];
+            const set = new Set(cur);
+            const add = ids.map(String).filter(x => !set.has(x));
+            if (!add.length) return;
+            kobDb.save('notifications', { id, type: '_reads', user: currentUserName, ids: cur.concat(add).slice(-NOTI_READ_MAX) })
+                .catch(e => console.error('[알림] 읽음 기록 저장 실패', e));
+        }
+        // 한 건 · 여러 건 읽음 — 나 앞으로 온 것은 알림에, 부서 · 팀 알림은 내 읽음 기록에
+        function setNotisRead(list) {
+            const mine = [], shared = [];
+            const readIds = myNotiReadIds();
+            (list || []).forEach(n => {
+                if (!n || isNotiRead(n, readIds)) return;
+                if (n.toUser && n.toUser === currentUserName) mine.push(n); else shared.push(n);
+            });
+            mine.forEach(n => { n.read = true; });
+            addMyNotiReads(shared.map(n => n.id));
+            return mine.length + shared.length;
+        }
 
         // 종 아이콘의 숫자를 지금 상태에 맞춥니다 (알림을 쌓을 때마다 pushNotification 이 부릅니다)
         function refreshNotiBell() {
@@ -13270,7 +13317,8 @@ const QUOTE_TEMPLATES = [
             const el = document.getElementById('noti-panel-list');
             if (!el) return;
             const list = myNotifications();
-            const unread = list.filter(n => !n.read).length;
+            const readIds = myNotiReadIds();
+            const unread = list.filter(n => !isNotiRead(n, readIds)).length;
             const cnt = document.getElementById('noti-panel-count');
             if (cnt) cnt.textContent = list.length ? `${list.length}건 · 읽지 않음 ${unread}` : '';
             const canDel = canManageAllData();   // 알림 삭제는 관리자만 (2026-10-16)
@@ -13278,15 +13326,16 @@ const QUOTE_TEMPLATES = [
             const clr = document.getElementById('noti-clear-btn');
             if (clr) clr.classList.toggle('hidden', !(canDel && list.length));
             el.innerHTML = list.length ? list.map(n => {
+                const isRead = isNotiRead(n, readIds);
                 const st = NOTI_STYLE[n.type] || NOTI_STYLE['collab-completed'];
                 const ic = { blue: 'text-blue-600', red: 'text-red-600', amber: 'text-amber-600', indigo: 'text-indigo-600', purple: 'text-purple-600', teal: 'text-teal-600' }[st.color] || 'text-gray-500';
                 return `<div onclick="closeNotiPanel(); markNotiRead(${jsArg(n.id)}); ${notiClickJs(n)}"
-                             class="px-3 py-2 border-b border-gray-100 last:border-0 cursor-pointer hover:bg-gray-50 transition-colors ${n.read ? '' : 'bg-blue-50/40'}">
+                             class="px-3 py-2 border-b border-gray-100 last:border-0 cursor-pointer hover:bg-gray-50 transition-colors ${isRead ? '' : 'bg-blue-50/40'}">
                         <div class="flex items-start gap-2">
-                            ${n.read ? '<span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-transparent shrink-0"></span>'
+                            ${isRead ? '<span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-transparent shrink-0"></span>'
                                      : '<span class="mt-1.5 w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" title="읽지 않음"></span>'}
                             <div class="min-w-0 flex-1">
-                                <p class="text-xs ${n.read ? 'text-gray-500' : 'text-gray-800 font-medium'}">
+                                <p class="text-xs ${isRead ? 'text-gray-500' : 'text-gray-800 font-medium'}">
                                     <i class="fas ${st.icon} ${ic} mr-1"></i>[${escapeHtml(st.label)}] ${notiText(n)}
                                 </p>
                             </div>
@@ -13300,7 +13349,7 @@ const QUOTE_TEMPLATES = [
         function markNotiRead(id) {
             // 나에게 온 알림만 읽음으로 둡니다 — 남 앞으로 온 알림을 건드리지 않기 위해서입니다
             const n = myNotifications().find(x => String(x.id) === String(id));
-            if (n && !n.read) { n.read = true; refreshNotiBell(); }
+            if (n && setNotisRead([n])) refreshNotiBell();
             closeReadPushNotis();
         }
         // 알림 삭제 — 관리자만 (2026-10-16). 받은 알림함에 보이는 것만 지웁니다.
@@ -13320,7 +13369,7 @@ const QUOTE_TEMPLATES = [
             renderNotiPanel();
         }
         function markAllNotiRead() {
-            myNotifications().forEach(n => { n.read = true; });
+            setNotisRead(myNotifications());
             refreshNotiBell();
             renderNotiPanel();
             closeReadPushNotis();
