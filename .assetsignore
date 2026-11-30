@@ -20,3 +20,5 @@ package-lock.json
 _to_delete
 *.bak
 .DS_Store
+tailwind.config.js
+css/tw.src.css

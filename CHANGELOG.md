@@ -2314,3 +2314,5 @@ test-files 41(주입 경로 거절 · 폴더 겹침 · 로그아웃 · 목록에
 - 11/30 운영 반영 v1.1.55 (개발 develop e8371d1, PR #57): 여러 캘린더 함께 보기
 - 11/30 부서 알림 사람마다 따로 읽음 (다니엘님 "부서 알림은 사람마다 따로 읽음 처리"): 예전에는 부서 · 팀 앞으로 함께 보이는 알림의 읽음 표시가 알림 하나에 있어, 한 사람이 읽으면 부서 전체에 읽음으로 보였음. 받는 사람이 정해진 알림은 그대로(알림의 read), 다른 사람에게 함께 보이는 알림은 사람마다 따로 기록(notifications 표 'nread_이름' 줄, 기기 간 따라옴). 새 알림부터 적용(perUser), 예전 알림은 예전 기준 유지. 시험 tools/e2e-noti-read-per-person.js(10)
 - 11/30 운영 반영 v1.1.56 (개발 develop 50d955d, PR #59): 부서 알림 사람마다 따로 읽음
+- 11/30 속도 — 화면 스타일 미리 만들기 (다니엘님 "속도 개선 진행해"): 예전에는 cdn.tailwindcss.com 이 접속할 때마다 화면을 훑어 스타일을 만들었음(운영 CPU 기록 약 0.3초) → 같은 버전(3.4.17)으로 미리 만든 css/tw.css 를 씀(186KB, 전송 24KB). 위치는 CDN 스타일이 들어가던 자리(head 끝)와 같게. 코드에서 색 이름을 이어 붙이는 class 는 tailwind.config.js safelist. 새 class 를 쓰면 npm run build:css, npm run check 가 최신인지 확인(tools/check-tw-css.js). 운영에서 모은 CDN 규칙 1,023개 모두 포함 확인, 화면 비교 tools/e2e-tw-same.js 컴퓨터 · 휴대폰 36화면씩 72/0(계산된 모양 동일). 가짜 자료 접속 긴 처리 약 165ms → 90ms
+- 12/01 운영 반영 v1.1.57 (개발 develop 9bf4dce, PR #60): 화면 스타일 미리 만들기(Tailwind CDN → css/tw.css)
