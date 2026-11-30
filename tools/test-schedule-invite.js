@@ -20,6 +20,7 @@ function run() {
         JSON, Date, Array, Object, String, Set, Map,
         currentUserName: '정장훈',
         collabNotiIdCounter: 1,
+        newNotiId: () => 'cnoti_' + (ctx.collabNotiIdCounter++),
         pushNotification: (n) => { sent.push(n); return n; },
         ymd: () => '2026-11-12',
         scheduleTimeLabel: (s) => s.startTime || '종일',

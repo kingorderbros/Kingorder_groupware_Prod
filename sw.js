@@ -106,7 +106,7 @@ self.addEventListener('notificationclick', (e) => {
             return self.clients.openWindow(url);
         }
         const hit = list.find(c => c.url.startsWith(self.location.origin) && !/[?&]mode=(partner|mobile|calendar)/.test(c.url));
-        if (hit) { hit.postMessage({ type: 'kob-open-noti' }); return hit.focus(); }
+        if (hit) { hit.postMessage({ type: 'kob-open-noti', id: new URL(url).searchParams.get('noti') || '' }); return hit.focus(); }   // 누른 알림 번호 — 화면이 읽음으로 (2026-11-30)
         return self.clients.openWindow(url);
     })());
 });
