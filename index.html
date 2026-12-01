@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.59', calendar: '1.0.10', date: '2026-12-01' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.60', calendar: '1.0.10', date: '2026-12-01' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -488,13 +488,22 @@
            보이는 섹션이 남은 높이를 다 채우게 해, 내용이 고객조회 뒤로 지나가지 않습니다. */
         #main-scroll.wc-mode { overflow: hidden; padding: 0; display: flex; flex-direction: column; }
         /* 협업업무센터 — 위 카드 · 탭 · 필터는 고정하고 아래 목록만 스크롤 (2026-12-01, v1.1.59 · 다니엘님 요청)
-           컴퓨터 · 태블릿 폭(768px 이상)만 — 휴대폰은 카드 · 필터가 화면 절반 넘게 차지해 목록 볼 자리가 없어 예전처럼 함께 스크롤
+           컴퓨터 · 태블릿 폭(768px 이상)은 카드 · 탭 · 필터 모두 — 휴대폰은 아래 '탭 · 필터만' 규칙
            배경은 본문 배경과 같게 칠해 아래로 지나가는 목록이 비치지 않게, 필터 아래 여백도 칠한 여백(padding)으로
-           top: -2rem — #main-scroll 위 여백(md:p-8 = 2rem)까지 덮어, 그 여백 사이로 목록이 비치지 않게 */
-        @media (min-width: 768px) {
+           top: -2rem — #main-scroll 위 여백(md:p-8 = 2rem)까지 덮어, 그 여백 사이로 목록이 비치지 않게
+           높이가 600px 미만인 화면(휴대폰 가로 등)은 고정 영역이 화면을 다 덮어 목록이 안 보여 고정하지 않음 */
+        @media (min-width: 768px) and (min-height: 600px) {
             #collab-sticky-head { position: sticky; top: -2rem; z-index: 20; background: var(--gw-bg, #f9fafb); margin: -0.75rem -6px 0; padding: 0.75rem 6px 1rem; }   /* 좌우 6px — 아래로 지나가는 카드 그림자가 옆으로 비치지 않게 */
             #collab-sticky-head > :last-child { margin-bottom: 0; }
             #sec-collab-center .collab-view { scroll-margin-top: var(--collab-head-h, 280px); }   /* 카드를 눌러 목록으로 이동할 때 고정 영역 밑에 가리지 않게 */
+        }
+        /* 휴대폰(767px 이하) — 카드는 함께 올라가고 탭 · 필터만 위에 고정 (2026-12-01, v1.1.60 · 다니엘님 "휴대폰은 필터만 고정")
+           묶음 전체를 sticky 로 두되 top 을 '탭 위쪽까지의 높이'만큼 음수로 — 카드가 화면 위로 빠져나가고 탭부터 보이는 자리에서 멈춤.
+           높이는 카드 줄바꿈에 따라 달라 화면이 재서 --collab-pin 에 넣습니다(updateCollabPin). 재기 전에는 고정하지 않음 */
+        @media (max-width: 767.98px) and (min-height: 600px) {
+            #collab-sticky-head.pin-filter { position: sticky; top: var(--collab-pin, 0px); z-index: 20; background: var(--gw-bg, #f9fafb); margin: 0 -6px; padding: 0 6px 0.75rem; }
+            #collab-sticky-head.pin-filter > :last-child { margin-bottom: 0; }
+            #sec-collab-center .collab-view { scroll-margin-top: var(--collab-head-h, 200px); }
         }
         #main-scroll.wc-mode > section:not(.hidden) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
         /* 직원 고르기(계층형)로 바꾼 select — 값 · 필수 검사는 그대로 쓰고 화면에서만 감춥니다 (2026-10-08) */
@@ -3191,7 +3200,7 @@
                         </div>
                     </div>
 
-                    <!-- 카드 · 탭 · 필터는 스크롤해도 위에 고정, 아래 목록만 스크롤 (2026-12-01 · 컴퓨터 · 태블릿 폭, CSS #collab-sticky-head) -->
+                    <!-- 카드 · 탭 · 필터는 스크롤해도 위에 고정, 아래 목록만 스크롤 (2026-12-01 · 컴퓨터 · 태블릿 폭, CSS #collab-sticky-head) · 휴대폰은 탭 · 필터만 (v1.1.60) -->
                     <div id="collab-sticky-head">
                     <!-- KPI 카드 — 누르면 탭 아래에 해당 목록을 보여 줍니다 (2026-10-22) -->
                     <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
@@ -16397,7 +16406,7 @@ const QUOTE_TEMPLATES = [
             const head = document.getElementById('collab-sticky-head');
             // 위 카드 · 필터가 고정된 화면(컴퓨터 · 태블릿)은 목록 첫 줄이 고정 영역 바로 아래 오게 이동 (2026-12-01) — 'nearest' 는 긴 목록이면 움직이지 않아 첫 줄이 가려졌음
             if (head && v && getComputedStyle(head).position === 'sticky') {
-                v.style.setProperty('--collab-head-h', (head.offsetHeight + 8) + 'px');
+                v.style.setProperty('--collab-head-h', (collabHeadVisibleH(head) + 8) + 'px');
                 if (v.getBoundingClientRect().top < head.getBoundingClientRect().bottom) v.scrollIntoView({ behavior: 'smooth', block: 'start' });
             } else if (v && v.scrollIntoView) v.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
@@ -16907,10 +16916,31 @@ const QUOTE_TEMPLATES = [
             renderCollabCenter();
         }
 
+        // 휴대폰에서 탭 · 필터만 고정 — 탭 위쪽(카드)까지의 높이 + 바깥 위 여백만큼 위로 올려 멈추게 (2026-12-01, v1.1.60 · CSS #collab-sticky-head.pin-filter)
+        function updateCollabPin() {
+            const head = document.getElementById('collab-sticky-head');
+            const tabs = head && head.querySelector('.collab-tab');
+            const ms = document.getElementById('main-scroll');
+            if (!head || !tabs || !ms || head.offsetParent === null) return;
+            if (!window.matchMedia || !window.matchMedia('(max-width: 767.98px) and (min-height: 600px)').matches) { head.classList.remove('pin-filter'); return; }   // CSS 규칙과 같은 조건
+            const tabRow = tabs.parentElement;
+            const above = tabRow.getBoundingClientRect().top - head.getBoundingClientRect().top;
+            const padTop = parseFloat(getComputedStyle(ms).paddingTop) || 0;
+            head.style.setProperty('--collab-pin', (-Math.round(above + padTop)) + 'px');
+            head.classList.add('pin-filter');
+        }
+        if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { try { updateCollabPin(); } catch (e) { /* 화면 준비 전 */ } });
+        // 고정 영역 중 화면에 남는 높이 — 카드를 눌러 목록으로 이동할 때 띄울 간격
+        function collabHeadVisibleH(head) {
+            if (!head.classList.contains('pin-filter')) return head.offsetHeight;
+            const tabRow = (head.querySelector('.collab-tab') || {}).parentElement;
+            return tabRow ? Math.round(head.getBoundingClientRect().bottom - tabRow.getBoundingClientRect().top) : head.offsetHeight;
+        }
         function renderCollabCenter() {
             try { updateCollabMergeLegacyBtn(); } catch (e) { /* 화면 준비 전 */ }
             saveCollabRequests();   // 바뀐 협업요청을 저장합니다 (안 바뀌었으면 아무것도 안 보냄)
             if (!document.getElementById('collab-received-list')) return;
+            requestAnimationFrame(() => { try { updateCollabPin(); } catch (e) { /* 화면 준비 전 */ } });
             const name = currentUserName, dept = currentUserDept;
             // 최근 요청이 맨 위로 (보완사항 2026-11-06) — 번호가 클수록 나중에 만든 요청
             const collabSeq = r => Number(String(r.id).replace(/\D/g, '')) || 0;
