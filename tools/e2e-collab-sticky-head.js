@@ -11,10 +11,13 @@ srv.listen(8889,async()=>{const br=await pp.launch({executablePath:'/Application
   await pg.goto('http://localhost:8889/',{waitUntil:'networkidle0'});
   const r=await pg.evaluate(async()=>{const wait=ms=>new Promise(x=>setTimeout(x,ms));
    enterApp({email:'daniel@kingorder.co.kr',dept:'admin',name:'정장훈'});
+   const LONG='MID:ezpgqr588m_KEY:'+'pwAbC1234567890xyz'.repeat(8);   // 띄어쓰기 없는 긴 글자 (v1.1.61)
+   collabRequests.push({id:'collab_stlong',title:'긴글자'+LONG,type:'collab',status:'completed',sourceDept:'sales',targetDept:'admin',requester:'김민수',assignee:'정장훈',date:'2026-12-01',content:LONG,completedNote:LONG,completedAt:'2026-12-01'});
    for(let i=0;i<40;i++) collabRequests.push({id:'collab_st'+i,title:'고정 시험 요청 '+i,type:'collab',status:'pending',sourceDept:'sales',targetDept:'admin',requester:'김민수',assignee:'정장훈',date:'2026-12-01',content:'내용 '+i});
    navigate('collab-center',document.getElementById('nav-collab-center')); renderCollabCenter(); await wait(300);
    const ms=document.getElementById('main-scroll'), head=document.getElementById('collab-sticky-head'), list=document.getElementById('collab-received-list');
    const msTop=ms.getBoundingClientRect().top;
+   const wideX=ms.scrollWidth-ms.clientWidth;   // 가로로 밀리는 폭 (0 이어야 함)
    const b0={head:head.getBoundingClientRect().top-msTop, list:list.getBoundingClientRect().top-msTop, filter:document.getElementById('collab-filter-q').getBoundingClientRect().top-msTop};
    ms.scrollTop=900; await wait(200);
    const tabRow=document.querySelector('#collab-sticky-head .collab-tab').parentElement, card=document.querySelector('#collab-sticky-head [data-collab-kpi="inbox"]');
@@ -26,7 +29,7 @@ srv.listen(8889,async()=>{const br=await pp.launch({executablePath:'/Application
    ms.scrollTop=2500; await wait(100); showCollabKpi('inbox'); await wait(2500);
    const kv=document.getElementById('collab-view-kpi'); const kpiGap=kv? Math.round(kv.getBoundingClientRect().top - head.getBoundingClientRect().bottom) : null;
    ms.scrollTop=0; await wait(100);
-   return {b0,b1,kpiGap,coverOk:!!(el&&head.contains(el)),bg,pos,inputFocus:(()=>{const i=document.getElementById('collab-filter-q');i.focus();return document.activeElement===i;})(),ver:KOB_VERSION.groupware};});
+   return {b0,b1,kpiGap,wideX,coverOk:!!(el&&head.contains(el)),bg,pos,inputFocus:(()=>{const i=document.getElementById('collab-filter-q');i.focus();return document.activeElement===i;})(),ver:KOB_VERSION.groupware};});
   await pg.close(); return {r,errs};};
  const d=await run(1440,900), m=await run(390,844), l=await run(844,390);
  console.log(JSON.stringify({d:d.r,m:m.r,l:l.r}));
@@ -41,6 +44,7 @@ srv.listen(8889,async()=>{const br=await pp.launch({executablePath:'/Application
  ok(m.r.b1.filter>0 && m.r.b1.filter<350 && m.r.b1.list < m.r.b0.list - 500,'휴대폰: 필터는 보이고 목록만 올라감',m.r.b1);
  ok(m.r.coverOk,'휴대폰: 목록이 탭 · 필터 뒤로 비치지 않음');
  ok(m.r.kpiGap!==null && m.r.kpiGap>=0,'휴대폰: 카드를 눌러 이동해도 목록이 필터 밑에 가리지 않음 (간격 '+m.r.kpiGap+'px)',m.r.kpiGap);
+ ok(d.r.wideX<=1 && m.r.wideX<=1 && l.r.wideX<=1,'긴 글자(띄어쓰기 없음)가 있어도 가로로 밀리지 않음 — 컴퓨터 '+d.r.wideX+' · 휴대폰 '+m.r.wideX+' · 가로 '+l.r.wideX+'px',[d.r.wideX,m.r.wideX,l.r.wideX]);
  ok(l.r.pos==='static' && l.r.b1.head < l.r.b0.head - 300,'휴대폰 가로(높이 390): 고정하지 않고 함께 스크롤 — 목록 볼 자리 확보',l.r);
  ok(/^1\.1\.(59|[6-9]\d)/.test(d.r.ver),'버전 1.1.59 이상',d.r.ver);
  ok(d.errs.length===0 && m.errs.length===0 && l.errs.length===0,'페이지 오류 없음',d.errs.concat(m.errs,l.errs));

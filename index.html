@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.60', calendar: '1.0.10', date: '2026-12-01' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.61', calendar: '1.0.10', date: '2026-12-01' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -500,6 +500,9 @@
         /* 휴대폰(767px 이하) — 카드는 함께 올라가고 탭 · 필터만 위에 고정 (2026-12-01, v1.1.60 · 다니엘님 "휴대폰은 필터만 고정")
            묶음 전체를 sticky 로 두되 top 을 '탭 위쪽까지의 높이'만큼 음수로 — 카드가 화면 위로 빠져나가고 탭부터 보이는 자리에서 멈춤.
            높이는 카드 줄바꿈에 따라 달라 화면이 재서 --collab-pin 에 넣습니다(updateCollabPin). 재기 전에는 고정하지 않음 */
+        /* 협업업무센터 목록의 띄어쓰기 없는 긴 글자(결제 MID · KEY, 긴 주소 등)는 화면 폭에서 줄바꿈 (2026-12-01, v1.1.61)
+           — 줄바꿈이 안 돼 카드 한 줄이 화면보다 넓어지면 휴대폰에서 화면 전체가 가로로 밀리고 오른쪽에 빈 공간이 생겼음(아이폰 실측 584px) */
+        #sec-collab-center .collab-view { overflow-wrap: anywhere; min-width: 0; }
         @media (max-width: 767.98px) and (min-height: 600px) {
             #collab-sticky-head.pin-filter { position: sticky; top: var(--collab-pin, 0px); z-index: 20; background: var(--gw-bg, #f9fafb); margin: 0 -6px; padding: 0 6px 0.75rem; }
             #collab-sticky-head.pin-filter > :last-child { margin-bottom: 0; }
