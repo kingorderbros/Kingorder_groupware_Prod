@@ -35,6 +35,19 @@ async function openPage(br, url, w, h) {
     return pg;
 }
 
+// 화면의 '오늘'을 정한 날짜 09:00 으로 맞춰 엽니다 — 월초 · 월말에 따라 결과가 달라지는 시험용 (실제 날짜와 관계없이 같은 결과)
+async function openPageOn(br, day, url, w, h) {
+    const pg = await br.newPage();
+    await pg.setViewport({ width: w, height: h, isMobile: w < 700, hasTouch: w < 700 });
+    await pg.evaluateOnNewDocument(`(()=>{const R=Date,off=new R('${day}T09:00:00').getTime()-R.now();class D extends R{constructor(...a){a.length?super(...a):super(R.now()+off)}static now(){return R.now()+off}};window.Date=D;})()`);
+    const errs = []; pg.on('pageerror', e => errs.push(String(e).slice(0, 200)));
+    pg.on('dialog', d => d.accept());
+    await pg.goto(url, { waitUntil: 'networkidle0' });
+    await pg.waitForFunction(() => document.documentElement.hasAttribute('data-kob-ready'), { timeout: 20000 });
+    pg.__errs = errs;
+    return pg;
+}
+
 srv.listen(PORT, async () => {
     const br = await pp.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: 'new', args: ['--autoplay-policy=no-user-gesture-required'] });
     const base = `http://localhost:${PORT}/`;
@@ -352,8 +365,9 @@ srv.listen(PORT, async () => {
 
         // ---------- 11/17 다니엘님: [오늘] 을 누르면 오늘 날짜 줄이 일정 칸 맨 위에 (가운데 아님) ----------
         console.log('[T] [오늘] — 오늘 날짜를 맨 위로');
+        // 날짜는 월 중순(11/15)으로 고정 — 실제 날짜가 1일이면 넘길 내용이 없고 월말이면 맨 위까지 못 올라가 결과가 달라졌습니다 (2026-12-01). 월말은 [NM] 에서 확인
         for (const [tw, th] of [[390, 800], [360, 640], [430, 932], [800, 400], [1200, 838]]) {
-            const m = await openPage(br, base + '?mode=calendar', tw, th);
+            const m = await openPageOn(br, '2026-11-15', base + '?mode=calendar', tw, th);
             await m.evaluate(u => enterApp(u), ADMIN);
             const r = await m.evaluate(async (me) => {
                 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -377,6 +391,64 @@ srv.listen(PORT, async () => {
             ok(!r.hasFresh && r.scrolled > 0 && Math.abs(r.gap) <= 4 && r.seen, `[오늘] ${tw}x${th} → 오늘 날짜 줄이 고정된 위쪽 줄 바로 아래에 보임 (차이 ${r.gap}px, 보임 ${r.seen}, 넘김 ${r.scrolled})`);
             ok(m.__errs.length === 0, '스크립트 오류 없음 ' + m.__errs.join(' | '));
             await m.close();
+        }
+
+        // ---------- 12/1 다니엘님: 월말에는 다음 달 초도 보이게 ----------
+        console.log('[NM] 월말 — 다음 달 초(1~7일) 일정 이어서 표시');
+        {
+            const openOn = async (day, w, h) => { const pg = await openPageOn(br, day, base + '?mode=calendar', w, h); await pg.evaluate(u => enterApp(u), ADMIN); return pg; };
+            // 오늘 -20일 ~ +20일에 팀별 · 전사 · 영업 일정을 하루 1건씩
+            const seedAround = (me) => {
+                const t = new Date();
+                for (let k = -20; k <= 20; k++) {
+                    const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() + k);
+                    ['team', 'company', 'sales-share'].forEach(c => schedules.push({ id: `e2e-nm-${c}${k}`, title: `월말시험 ${c} ${ymd(d)}`, date: ymd(d), startTime: '10:00', endTime: '11:00', calendar: c, dept: c === 'company' ? 'company' : 'admin', salesperson: me.name, createdBy: me.email, attendees: [] }));
+                }
+            };
+            const readList = () => {
+                const heads = Array.from(document.querySelectorAll('#cal-grid [data-next-month]')).map(e => e.dataset.nextMonth);
+                const head = document.querySelector('#cal-grid [data-next-month-head]');
+                return { head: head ? head.innerText.trim() : '', heads, text: document.getElementById('cal-grid').innerText };
+            };
+            for (const [day, w, h, first, lastDay, label] of [['2026-11-30', 390, 800, '2026-12-01', '2026-12-07', '12월 초'], ['2026-11-28', 360, 640, '2026-12-01', '2026-12-07', '12월 초'], ['2026-12-29', 430, 932, '2027-01-01', '2027-01-07', '1월 초'], ['2026-11-30', 1200, 838, '2026-12-01', '2026-12-07', '12월 초']]) {
+                const m = await openOn(day, w, h);
+                await m.evaluate(seedAround, ADMIN);
+                const r = await m.evaluate(async (fn) => {
+                    const sleep = ms => new Promise(r => setTimeout(r, ms));
+                    calmShowAll(); calmShowToday(); await sleep(1200);
+                    const hd = document.querySelector('#cal-grid [data-today="1"]');
+                    hd.style.position = 'static'; const top = hd.getBoundingClientRect().top; hd.style.position = '';
+                    const bar = Math.max(...['calm-top', 'cal-head', 'calendar-legend', 'cal-nav-bar', 'cal-day-header'].map(id => document.getElementById(id)).filter(e => e && e.offsetParent !== null && getComputedStyle(e).display !== 'none').map(e => e.getBoundingClientRect().bottom));
+                    return Object.assign({ gap: Math.round(top - bar), fits: document.getElementById('cal-grid').scrollWidth <= innerWidth + 1 }, new Function('return (' + fn + ')()')());
+                }, readList.toString());
+                ok(r.head === `다음 달 ${label} 일정` && r.heads[0] === first && r.heads[r.heads.length - 1] === lastDay && r.heads.length === 7, `${day} ${w}x${h} → '다음 달 ${label} 일정' ${first}~${lastDay} (얻음 ${r.head} · ${r.heads.join(',')})`);
+                ok(Math.abs(r.gap) <= 4, `${day} ${w}x${h} → [오늘] 오늘 줄이 고정된 위쪽 줄 바로 아래 (차이 ${r.gap}px)`);
+                ok(r.fits, `${day} ${w}x${h} → 목록 가로 넘침 없음`);
+                if (SHOTS) await m.screenshot({ path: `${SHOTS}/next-month-${day}-${w}.png` });
+                if (day === '2026-11-30' && w === 390) {
+                    const f = await m.evaluate(async (fn) => {
+                        const read = new Function('return (' + fn + ')()');
+                        calmPickCalendar(['team', 'company']);
+                        const multi = read();
+                        calmShowAll(); setCalendarView('list'); changeDate(-1);
+                        const prev = read();
+                        changeDate(2);
+                        const nextM = read();
+                        return { multi, prev, nextM };
+                    }, readList.toString());
+                    ok(f.multi.heads.length === 7 && /월말시험 team 2026-12-01/.test(f.multi.text) && /월말시험 company 2026-12-01/.test(f.multi.text) && !/월말시험 sales-share/.test(f.multi.text), '다음 달 초도 함께 보기(팀별 + 전사)와 같은 기준');
+                    ok(!f.prev.head && !f.nextM.head, '이전 · 다음 달로 넘기면 이어 붙이지 않음');
+                }
+                ok(m.__errs.length === 0, '스크립트 오류 없음 ' + m.__errs.join(' | '));
+                await m.close();
+            }
+            for (const [day, want] of [['2026-11-15', false], ['2026-11-23', false], ['2026-11-24', true]]) {   // 11월은 24일부터 마지막 7일
+                const m = await openOn(day, 390, 800);
+                await m.evaluate(seedAround, ADMIN);
+                const has = await m.evaluate(() => { calmShowAll(); setCalendarView('list'); return !!document.querySelector('#cal-grid [data-next-month-head]'); });
+                ok(has === want, `${day} → 다음 달 초 ${want ? '표시' : '표시 안 함'}`);
+                await m.close();
+            }
         }
 
         // ---------- 11/16 다니엘님: 확인하지 않은 일정 — 휴대폰 [확인] · 그룹웨어 일정캘린더 표시 ----------
