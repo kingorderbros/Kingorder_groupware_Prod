@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.58', calendar: '1.0.10', date: '2026-12-01' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.59', calendar: '1.0.10', date: '2026-12-01' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -487,6 +487,15 @@
            navigate 가 업무센터일 때 #main-scroll 에 wc-mode 를 붙입니다. 바깥 스크롤 · 여백을 끄고
            보이는 섹션이 남은 높이를 다 채우게 해, 내용이 고객조회 뒤로 지나가지 않습니다. */
         #main-scroll.wc-mode { overflow: hidden; padding: 0; display: flex; flex-direction: column; }
+        /* 협업업무센터 — 위 카드 · 탭 · 필터는 고정하고 아래 목록만 스크롤 (2026-12-01, v1.1.59 · 다니엘님 요청)
+           컴퓨터 · 태블릿 폭(768px 이상)만 — 휴대폰은 카드 · 필터가 화면 절반 넘게 차지해 목록 볼 자리가 없어 예전처럼 함께 스크롤
+           배경은 본문 배경과 같게 칠해 아래로 지나가는 목록이 비치지 않게, 필터 아래 여백도 칠한 여백(padding)으로
+           top: -2rem — #main-scroll 위 여백(md:p-8 = 2rem)까지 덮어, 그 여백 사이로 목록이 비치지 않게 */
+        @media (min-width: 768px) {
+            #collab-sticky-head { position: sticky; top: -2rem; z-index: 20; background: var(--gw-bg, #f9fafb); margin: -0.75rem -6px 0; padding: 0.75rem 6px 1rem; }   /* 좌우 6px — 아래로 지나가는 카드 그림자가 옆으로 비치지 않게 */
+            #collab-sticky-head > :last-child { margin-bottom: 0; }
+            #sec-collab-center .collab-view { scroll-margin-top: var(--collab-head-h, 280px); }   /* 카드를 눌러 목록으로 이동할 때 고정 영역 밑에 가리지 않게 */
+        }
         #main-scroll.wc-mode > section:not(.hidden) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
         /* 직원 고르기(계층형)로 바꾼 select — 값 · 필수 검사는 그대로 쓰고 화면에서만 감춥니다 (2026-10-08) */
         select.ptree-src { position: absolute !important; opacity: 0 !important; pointer-events: none !important; width: 1px !important; height: 1px !important; padding: 0 !important; border: 0 !important; }
@@ -3182,6 +3191,8 @@
                         </div>
                     </div>
 
+                    <!-- 카드 · 탭 · 필터는 스크롤해도 위에 고정, 아래 목록만 스크롤 (2026-12-01 · 컴퓨터 · 태블릿 폭, CSS #collab-sticky-head) -->
+                    <div id="collab-sticky-head">
                     <!-- KPI 카드 — 누르면 탭 아래에 해당 목록을 보여 줍니다 (2026-10-22) -->
                     <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                         <div data-collab-kpi="inbox" onclick="showCollabKpi('inbox')" title="클릭하여 아래에 목록 보기" class="bg-white p-4 rounded-lg shadow-sm border-l-4 border-amber-500 cursor-pointer hover:shadow-md transition-shadow">
@@ -3235,6 +3246,7 @@
                         <input id="collab-filter-q" oninput="renderCollabCenter()" type="text" placeholder="담당자·제목 검색" class="text-sm p-1.5 border border-gray-300 rounded bg-gray-50 flex-1 min-w-[160px]" />
                         <button onclick="resetCollabFilters()" class="text-sm text-gray-600 border border-gray-300 rounded px-3 py-1.5 hover:bg-gray-50">초기화</button>
                     </div>
+                    </div><!-- /collab-sticky-head -->
 
                     <!-- 탭 콘텐츠: 받은 요청 -->
                     <div id="collab-view-received" class="collab-view">
@@ -16382,7 +16394,12 @@ const QUOTE_TEMPLATES = [
             currentCollabTab = 'kpi';
             renderCollabCenter();
             const v = document.getElementById('collab-view-kpi');
-            if (v && v.scrollIntoView) v.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            const head = document.getElementById('collab-sticky-head');
+            // 위 카드 · 필터가 고정된 화면(컴퓨터 · 태블릿)은 목록 첫 줄이 고정 영역 바로 아래 오게 이동 (2026-12-01) — 'nearest' 는 긴 목록이면 움직이지 않아 첫 줄이 가려졌음
+            if (head && v && getComputedStyle(head).position === 'sticky') {
+                v.style.setProperty('--collab-head-h', (head.offsetHeight + 8) + 'px');
+                if (v.getBoundingClientRect().top < head.getBoundingClientRect().bottom) v.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else if (v && v.scrollIntoView) v.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
 
         // 로그인 사용자의 실효 조회 범위
