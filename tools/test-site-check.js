@@ -140,7 +140,7 @@ console.log('\n[9] 넘긴 업무가 업무센터에서 실제로 보이는지 (�
     ok(/custMatchKey\(c\.name, c\.businessNo\) === want/.test(seg), '사업자번호·상호로 이미 있는 고객을 먼저 찾는다 (중복 등록 방지)');
     ok(/customers\.push\(cust\)/.test(seg) && /saveCustomers\(\)/.test(seg), '없으면 새로 등록하고 저장한다');
     ok(/`ox-\$\{cust\.id\}`/.test(seg), '업무센터 고객 id 규칙(ox-고객id)에 맞춘다');
-    ok(/customerIdCounter\+\+/.test(seg), '고객 번호를 이어서 쓴다');
+    ok(/customerIdCounter\+\+|newCompanyId\(\)/.test(seg), '고객 번호를 이어서 쓴다 (v1.1.62 부터 서버 번호 newCompanyId)');
 
     const ri = html.indexOf('function requestInstallFromIntake(');
     // 함수 끝까지 읽습니다 (고정 길이로 자르면 앞에 줄이 늘 때 뒤쪽 확인이 빠집니다 — 2026-10-12)

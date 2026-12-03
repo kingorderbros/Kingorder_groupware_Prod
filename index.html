@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.61', calendar: '1.0.10', date: '2026-12-01' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.65', calendar: '1.0.10', date: '2026-12-03' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -11079,6 +11079,13 @@ const QUOTE_TEMPLATES = [
                 const loadFail = /불러올 수 없습니다/.test(msg);
                 try { showAppToast(loadFail ? '일부 자료를 불러오지 못했습니다. 새로고침해 주세요.' : '저장하지 못한 내용이 있습니다. 인터넷 연결을 확인해 주세요 — 연결되면 자동으로 다시 저장합니다.', 'red'); } catch (err) { /* 화면 준비 전 */ }
             });
+            // 새 자료가 남과 같은 번호여서 저장되지 않은 경우 (v1.1.62) — 업체는 새 번호로 다시 저장하므로 여기서는 그 밖의 자료만
+            window.addEventListener('kob-db-dup', (e) => {
+                const d = (e && e.detail) || {};
+                if (d.table === 'customers' || d.table === 'contracts' || d.table === 'quotes') return;
+                console.error('[저장] 같은 번호가 이미 있어 저장되지 않았습니다', d.table, d.id, d.mine);
+                try { showAppToast('다른 직원이 같은 번호로 먼저 등록해 방금 등록한 내용이 저장되지 않았습니다. 새로고침한 뒤 다시 등록해 주세요.', 'red'); } catch (err) { /* 화면 준비 전 */ }
+            });
             // 데이터베이스가 권한 없는 저장을 막은 경우 (schema-v8) — 키마다 한 번 알림. 켜진 직후 10초는 (예전 자료 옮기기 등 저절로 하는 저장) 조용히
             const bootAt = Date.now(), deniedShown = new Set();
             window.addEventListener('kob-store-denied', (e) => {
@@ -12539,6 +12546,8 @@ const QUOTE_TEMPLATES = [
             migratePartnerPasswords(); // 예전 평문 파트너 비밀번호가 남아 있으면 암호화 (2026-09-28)
             // 예전 파트너사 목록을 업체 표로 한 번 옮깁니다 (2026-10-05 업체 통합 — 이미 옮겼으면 아무것도 안 함)
             migrateCompaniesOnce().then(r => { if (r && (r.moved || r.fixed) && typeof renderCompanies === 'function') renderCompanies(); }).catch(() => {});
+            try { fillCustomerIdPool(3); } catch (e) { /* 예전 방식으로 */ }   // 새 업체 번호를 서버에서 미리 받아 둡니다 (v1.1.64 — 로그인 직후)
+            try { fillDocIdPool('contracts', 2); fillDocIdPool('quotes', 2); } catch (e) { /* 예전 방식으로 */ }   // 계약 · 견적 번호도 (v1.1.65)
             syncDeptMenuNames();       // 사이드바 본부 이름도 조직 마스터를 따릅니다
             renderPersonalDashboard(userName, role);
             if (canViewTeam(level)) renderTeamOverview();
@@ -40649,6 +40658,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             setCompanyList(prepareCompanies(kobDb.rows('customers')));
             customerSaved = new Map(customers.filter(c => !c.fromLegacy).map(c => [c.id, JSON.stringify(c)]));
             syncCustomerIdCounter();
+            try { fillCustomerIdPool(3); } catch (e) { /* 시작 중 — 첫 등록 때 받습니다 */ }   // 새 업체 번호를 서버에서 미리 받아 둡니다 (v1.1.62)
             if (typeof renderCustomers === 'function') renderCustomers();
             if (typeof renderCommonCustomers === 'function') renderCommonCustomers();
             if (typeof renderCompanies === 'function') renderCompanies();     // 업체 관리 (2026-10-05)
@@ -40674,6 +40684,155 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         });
         let customerIdCounter = 3;
         syncCustomerIdCounter();   // 저장된 고객이 있으면 그 뒤 번호부터 (다시 접속해도 안 겹치게)
+        // 서버가 내준 업체 번호 (2026-12-03, v1.1.62) — 내 화면 목록이 늦게 따라와도 남과 같은 번호가 나오지 않게
+        let customerIdPool = [];
+        let customerIdPoolBusy = null;
+        // ---------- 계약(CTR-0001) · 견적(QT-0001) 번호도 서버에서 (2026-12-03, v1.1.65) ----------
+        // 업체 번호와 같은 문제 — 화면이 '내 목록의 가장 큰 번호 + 1' 로 만들어 두 사람이 같은 번호를 만들 수 있었음.
+        // 서버 함수 next_doc_ids 가 내준 번호를 쓰고, 없을 때(로컬 모드 · 함수 없음 · 연결 끊김)만 예전 방식.
+        const docIdPools = { contracts: [], quotes: [] };
+        const docIdBusy = {};
+        function docIdFormat(kind, n) { return (kind === 'contracts' ? 'CTR-' : 'QT-') + String(n).padStart(4, '0'); }
+        function docIdUsed(kind, n) {
+            const id = docIdFormat(kind, n);
+            try { return (kind === 'contracts' ? contracts : quotes).some(x => x && x.id === id); } catch (e) { return false; }
+        }
+        function fillDocIdPool(kind, want) {
+            want = want || 1;
+            const pool = docIdPools[kind];
+            if (!pool || pool.length >= want) return Promise.resolve(pool ? pool.length : 0);
+            if (docIdBusy[kind]) return docIdBusy[kind].then(() => (pool.length < want ? fillDocIdPool(kind, want) : pool.length));
+            if (!window.kobDb || kobDb.mode !== 'supabase' || !kobDb.authed) return Promise.resolve(pool.length);
+            try { if (isPartnerMode()) return Promise.resolve(pool.length); } catch (e) { /* 시작 중 */ }
+            const need = want - pool.length;
+            docIdBusy[kind] = kobDb.rpc('next_doc_ids', { p_kind: kind, p_count: need })
+                .then(start => {
+                    const first = Number(start);
+                    if (!Number.isFinite(first) || first < 1) return;
+                    for (let i = 0; i < need; i++) pool.push(first + i);
+                })
+                .catch(e => console.warn('[번호] 서버 번호를 받지 못했습니다 — 이번에는 화면에서 번호를 만듭니다', kind, e))
+                .finally(() => { docIdBusy[kind] = null; });
+            return docIdBusy[kind].then(() => pool.length);
+        }
+        // 받아 둔 번호 하나 꺼내기 (이미 쓰인 번호는 건너뜀) — 없으면 0
+        function takeDocId(kind) {
+            const pool = docIdPools[kind];
+            while (pool.length) {
+                const n = pool.shift();
+                if (!docIdUsed(kind, n)) { fillDocIdPool(kind, 3); return n; }
+            }
+            fillDocIdPool(kind, 3);
+            return 0;
+        }
+        function newContractId() {
+            syncContractsIdCounter();
+            const n = takeDocId('contracts');
+            if (n) { if (contractIdCounter <= n) contractIdCounter = n + 1; return docIdFormat('contracts', n); }
+            return docIdFormat('contracts', contractIdCounter++);
+        }
+        function newQuoteId() {
+            syncQuotesIdCounter();
+            const n = takeDocId('quotes');
+            if (n) { if (quoteIdCounter <= n) quoteIdCounter = n + 1; return docIdFormat('quotes', n); }
+            return docIdFormat('quotes', quoteIdCounter++);
+        }
+        // 같은 번호로 거절된 계약 · 견적 — 새 번호로 다시 저장 (열린 창도 새 번호로)
+        window.addEventListener('kob-db-dup', async (e) => {
+            const d = e.detail || {};
+            if ((d.table !== 'contracts' && d.table !== 'quotes') || !d.mine) return;
+            const isCtr = d.table === 'contracts';
+            const what = isCtr ? '계약' : '견적';
+            const name = d.mine.name || d.mine.customerName || what;
+            const field = isCtr ? 'edit-contract-id' : 'edit-quote-id';
+            const modal = isCtr ? 'contract-modal' : 'quote-modal';
+            const repoint = (from, to) => {
+                const el = document.getElementById(field), m = document.getElementById(modal);
+                if (el && m && !m.classList.contains('hidden') && el.value === from) el.value = to;
+            };
+            let newId = docIdPools[d.table].length ? (isCtr ? newContractId() : newQuoteId()) : '';
+            repoint(d.id, newId);
+            try {
+                if (!newId) {
+                    await fillDocIdPool(d.table, 1);
+                    if (!docIdPools[d.table].length) throw new Error('서버 번호 없음');
+                    newId = isCtr ? newContractId() : newQuoteId();
+                    repoint('', newId);
+                }
+                const copy = JSON.parse(JSON.stringify(d.mine));
+                copy.id = newId;
+                if (isCtr) {
+                    contracts.unshift(copy); saveContracts();
+                    if (typeof renderContracts === 'function' && document.getElementById('contracts-table-body')) renderContracts();
+                } else {
+                    quotes.unshift(copy); saveQuotes();
+                    if (typeof renderQuotes === 'function' && document.getElementById('quotes-table-body')) renderQuotes();
+                }
+                if (typeof refreshWorkViews === 'function') refreshWorkViews();
+                showAppToast(`'${name}' ${what}은(는) 다른 직원이 같은 번호(${d.id})로 먼저 등록해, 새 번호 ${newId} 로 다시 저장했습니다.`, 'orange');
+            } catch (err) {
+                console.error('[' + what + '] 같은 번호 — 다시 저장하지 못했습니다', d.id, d.mine, err);
+                const el = document.getElementById(field);
+                if (el && el.value === '') { try { (isCtr ? closeContractModal : closeQuoteModal)(); } catch (e2) { /* 무시 */ } }
+                showAppToast(`'${name}' ${what}은(는) 다른 직원이 같은 번호로 먼저 등록해 저장되지 않았습니다. 새로고침한 뒤 다시 등록해 주세요.`, 'red');
+            }
+        });
+
+        // 열린 업체 창의 번호 바꾸기 — from 번호를 들고 있는 창만 (from 이 '' 이면 비워 둔 창)
+        function repointOpenCompanyWindows(from, to) {
+            const open = id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); };
+            const ce = document.getElementById('edit-customer-id');
+            if (ce && open('customer-modal') && ce.value === from) ce.value = to || '';
+            const pe = document.getElementById('edit-partner-id');
+            if (pe && open('partner-modal') && pe.value === from) pe.value = to || '';
+            try {
+                if (partnerIdModalState && partnerIdModalState.partnerId === from) {
+                    partnerIdModalState.partnerId = to || '';
+                    const sel = document.getElementById('pacc-partner');
+                    if (sel) {
+                        Array.from(sel.options).forEach(o => { if (o.value === from && from) o.value = to || ''; });
+                        sel.value = to || '';
+                    }
+                }
+            } catch (e) { /* 아이디 창 준비 전 */ }
+        }
+        function closeCompanyWindowsFor(id) {
+            const ce = document.getElementById('edit-customer-id');
+            if (ce && ce.value === id && typeof closeCustomerModal === 'function') { try { closeCustomerModal(); } catch (e) { /* 무시 */ } }
+            const pe = document.getElementById('edit-partner-id');
+            if (pe && pe.value === id && typeof closePartnerModal === 'function') { try { closePartnerModal(); } catch (e) { /* 무시 */ } }
+            try { if (partnerIdModalState && partnerIdModalState.partnerId === id) closePartnerIdModal(); } catch (e) { /* 무시 */ }
+        }
+        // 새로 등록한 업체가 남과 같은 번호여서 서버가 거절한 경우 — 서버에서 새 번호를 받아 다시 저장합니다 (v1.1.62)
+        // (예전 화면을 열어 둔 직원과 겹치는 경우 등. 같은 번호 자리는 kob-db 가 서버 자료로 바꿔 두고 목록도 다시 그립니다)
+        window.addEventListener('kob-db-dup', async (e) => {
+            const d = e.detail || {};
+            if (d.table !== 'customers' || !d.mine) return;
+            const name = companyNameOf(d.mine) || '업체';
+            // 그 번호를 들고 열려 있는 창(가맹점 상세 · 업체 수정 · 파트너 아이디 만들기)이 남의 업체를 고치지 않도록
+            // 바로 새 번호로 바꿔 둡니다. 번호가 아직 없으면 비워 두고(저장하면 새로 등록), 끝내 못 받으면 창을 닫습니다 (v1.1.64)
+            let newId = customerIdPool.length ? newCompanyId() : '';
+            repointOpenCompanyWindows(d.id, newId);
+            try {
+                if (!newId) {
+                    await fillCustomerIdPool(1);
+                    if (!customerIdPool.length) throw new Error('서버 번호 없음');
+                    newId = newCompanyId();
+                    repointOpenCompanyWindows('', newId);
+                }
+                const copy = JSON.parse(JSON.stringify(d.mine));
+                copy.id = newId;
+                customers.push(copy);
+                saveCustomers();
+                if (typeof renderCompanies === 'function') renderCompanies();
+                if (typeof renderCustomers === 'function' && document.getElementById('customers-table-body')) renderCustomers();
+                showAppToast(`'${name}' 은(는) 다른 직원이 같은 번호로 먼저 등록해, 새 번호로 다시 저장했습니다.`, 'orange');
+            } catch (err) {
+                console.error('[업체] 같은 번호 — 다시 저장하지 못했습니다', d.id, d.mine, err);
+                closeCompanyWindowsFor('');
+                showAppToast(`'${name}' 은(는) 다른 직원이 같은 번호로 먼저 등록해 저장되지 않았습니다. 새로고침한 뒤 다시 등록해 주세요.`, 'red');
+            }
+        });
 
         let customerFilterType = 'all';
 
@@ -41064,6 +41223,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             lastCompanyImportIds = [];
             const cell = (r, k) => (col[k] >= 0 && r[col[k]] != null) ? String(r[col[k]]).trim() : '';
 
+            await reserveCustomerIds(countNewCompanyRows(rows.slice(found.row + 1), r => cell(r, 'name'), r => cell(r, 'businessNo')));   // 서버 번호 미리 받기 (v1.1.62)
             rows.slice(found.row + 1).forEach(r => {
                 const name = cell(r, 'name');
                 if (!name) { stat.noName++; return; }
@@ -41143,7 +41303,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                     stat.updated++;
                 } else {
                     const added = Object.assign({
-                        id: 'c' + customerIdCounter++,
+                        id: newCompanyId(),
                         type: '잠재고객', grade: '일반', size: '중소기업',
                         industry: '', email: '', address: '', memo: '', useYn: 'YES'
                     }, data);
@@ -41274,6 +41434,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const preview = [];
             const get = (r, k) => (col[k] >= 0 && r[col[k]] != null) ? String(r[col[k]]).trim() : '';
 
+            await reserveCustomerIds(countNewCompanyRows(rows.slice(headRow + 1), r => get(r, 'name'), r => get(r, 'businessNo')));   // 서버 번호 미리 받기 (v1.1.62)
             rows.slice(headRow + 1).forEach(r => {
                 const name = get(r, 'name');
                 if (!name) { stat.noName++; return; }
@@ -41311,7 +41472,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                     stat.updated++;
                 } else {
                     customers.push({
-                        id: 'c' + customerIdCounter++,
+                        id: newCompanyId(),
                         type: '거래고객', grade: '일반', size: '중소기업',
                         industry: '', email: '', memo: '',
                         ...data
@@ -41722,6 +41883,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         }
 
         function openCustomerModal(customerId = null, onSaved = null, onCanceled = null) {
+            if (!customerId) { try { fillCustomerIdPool(3); } catch (e) { /* 예전 방식으로 */ } }   // 새 등록 — 저장 전에 서버 번호를 받아 둡니다 (v1.1.63)
             customerModalOnSaved = (typeof onSaved === 'function') ? onSaved : null;
             customerModalOnCanceled = (typeof onCanceled === 'function') ? onCanceled : null;
             const modal = document.getElementById('customer-modal');
@@ -41893,7 +42055,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             };
             let savedCustomer;
             if (id) { const index = customers.findIndex(c => c.id === id); if (index > -1) { customers[index] = { ...customers[index], ...customerData }; savedCustomer = customers[index]; } alert('고객 정보가 수정되었습니다.'); }
-            else { savedCustomer = { id: 'c' + customerIdCounter++, ...customerData }; customers.push(savedCustomer); alert('신규 고객이 등록되었습니다.'); }
+            else { savedCustomer = { id: newCompanyId(), ...customerData }; customers.push(savedCustomer); alert('신규 고객이 등록되었습니다.'); }
             normalizeCompanies(customers);   // 채널구분 · 담당 파트너사 이름 같은 예전 칸을 상위업체에서 다시 맞춥니다
             saveCustomers();
             renderCustomers();
@@ -44044,6 +44206,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         }
 
         function openContractModal(contractId = null) {
+            if (!contractId) { try { fillDocIdPool('contracts', 2); } catch (e) { /* 예전 방식으로 */ } }   // 새 계약 — 서버 번호 미리 받기 (v1.1.65)
             const modal = document.getElementById('contract-modal');
             const form = document.getElementById('contract-form');
             const customerSelect = document.getElementById('contract-customer-id');
@@ -44401,7 +44564,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 renderContracts();
             } else {
                 // 신규 계약서 작성 → 초안/미승인 상태, 결재선 생성
-                const newId = 'CTR-' + String(contractIdCounter++).padStart(4, '0');
+                const newId = newContractId();
                 contracts.unshift({
                     id: newId, ...data,
                     status: '초안',
@@ -46385,7 +46548,62 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             partners = customers;
         }
         // 새 업체 번호 — 가맹점과 같은 c 번호를 이어 씁니다 (예전 파트너사 p 번호는 그대로 둡니다)
-        function newCompanyId() { syncCustomerIdCounter(); return 'c' + customerIdCounter++; }
+        // 2026-12-03 (v1.1.62) 서버(next_customer_ids)가 미리 내준 번호를 씁니다.
+        //   예전: 내 화면 목록의 가장 큰 번호 + 1 → 남이 방금 등록한 업체가 아직 내 화면에 없으면 같은 번호가 나와
+        //         서버가 거절했고, 등록한 업체가 화면에만 보이다가 새로고침하면 사라졌습니다.
+        //   서버 번호가 없을 때(로컬 모드 · 함수 없음 · 연결 끊김)만 예전 방식으로 만듭니다.
+        function newCompanyId() {
+            syncCustomerIdCounter();
+            while (customerIdPool.length) {
+                const n = customerIdPool.shift();
+                if (customers.some(c => c && c.id === 'c' + n)) continue;
+                if (customerIdCounter <= n) customerIdCounter = n + 1;
+                fillCustomerIdPool(3);
+                return 'c' + n;
+            }
+            fillCustomerIdPool(3);
+            return 'c' + customerIdCounter++;
+        }
+        // 서버에서 번호를 받아 둡니다 — 남은 번호가 want 개보다 적을 때만
+        function fillCustomerIdPool(want) {
+            want = want || 1;
+            if (customerIdPool.length >= want) return Promise.resolve(customerIdPool.length);
+            if (customerIdPoolBusy) return customerIdPoolBusy.then(() => (customerIdPool.length < want ? fillCustomerIdPool(want) : customerIdPool.length));
+            if (!window.kobDb || kobDb.mode !== 'supabase' || !kobDb.authed) return Promise.resolve(customerIdPool.length);
+            try { if (isPartnerMode()) return Promise.resolve(customerIdPool.length); } catch (e) { /* 시작 중 */ }
+            const need = want - customerIdPool.length;
+            customerIdPoolBusy = kobDb.rpc('next_customer_ids', { p_count: need })
+                .then(start => {
+                    const first = Number(start);
+                    if (!Number.isFinite(first) || first < 1) return;
+                    for (let i = 0; i < need; i++) customerIdPool.push(first + i);
+                })
+                .catch(e => console.warn('[업체] 서버 번호를 받지 못했습니다 — 이번에는 화면에서 번호를 만듭니다', e))
+                .finally(() => { customerIdPoolBusy = null; });
+            return customerIdPoolBusy.then(() => customerIdPool.length);
+        }
+        // 엑셀 업로드처럼 한꺼번에 여러 곳을 등록하기 전에 — 줄 수만큼 미리 받아 둡니다
+        async function reserveCustomerIds(count) {
+            try { await fillCustomerIdPool(Math.min(Math.max(1, count || 1), 5000)); } catch (e) { /* 예전 방식으로 */ }
+        }
+        // 엑셀 줄 가운데 지금 목록에 없는(새로 등록될) 줄 수 — 사업자번호 또는 상호로 대강 셉니다
+        function countNewCompanyRows(rows, nameOf, bizOf) {
+            const biz = new Set(), names = new Set();
+            customers.forEach(c => {
+                if (!c) return;
+                if (c.businessNo) biz.add(normKeyValue(c.businessNo));
+                if (c.name) names.add(String(c.name).replace(/\s+/g, ''));
+            });
+            let n = 0;
+            (rows || []).forEach(r => {
+                const name = String(nameOf(r) || '').replace(/\s+/g, '');
+                if (!name) return;
+                const b = String(bizOf(r) || '');
+                if (b ? biz.has(normKeyValue(b)) : names.has(name)) return;
+                n++;
+            });
+            return n;
+        }
         // 거래 조건(계약서 · 거래 품목 · PG 수수료 · 정산주기 …)을 다루는 업체 — 파트너사 · 하드웨어 유통, 그리고 거래 조건이 적혀 있는 곳
         function isTradeCompany(c) {
             if (!c) return false;
@@ -50005,6 +50223,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         // 상호 · 업체 유형 · 상위업체 · 거래상태 · 사업자 · 담당자처럼 **모든 업체에 공통인 것**을 다룹니다.
         // 가맹점의 운영 · 결제 정보는 [가맹점 상세](고객 등록 창), 거래 조건은 거래처 관리 › 파트너사 탭에서 다룹니다.
         function openPartnerModal(partnerId = null) {
+            if (!partnerId) { try { fillCustomerIdPool(3); } catch (e) { /* 예전 방식으로 */ } }   // 새 등록 — 저장 전에 서버 번호를 받아 둡니다 (v1.1.63)
             const p = partnerId ? partners.find(x => x.id === partnerId) : null;
             if (partnerId && !p) return;
             const form = document.getElementById('partner-form');
@@ -50335,6 +50554,13 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const missingCust = [], missingPartner = [];
             const preview = [];
 
+            // 새로 생길 계약 수만큼 서버 번호를 미리 받아 둡니다 (v1.1.65 — 계약번호 칸이 비었고 같은 계약명이 없는 줄을 대강 셈)
+            await fillDocIdPool('contracts', Math.min(5000, rows.slice(found.row + 1).filter(r => {
+                const nm = cell(r, 'name'); if (!nm) return false;
+                const cid = cell(r, 'id'); if (cid) return !contracts.some(c => c.id === cid);
+                return !contracts.some(c => contractAttachKey(c.name) === contractAttachKey(nm));
+            }).length || 1));
+
             rows.slice(found.row + 1).forEach(r => {
                 const name = cell(r, 'name');
                 if (!name) { stat.noName++; return; }
@@ -50387,7 +50613,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                     if (cg && (cg.history || []).length <= 1 && /기존 계약 내용에서 단계를 잡았습니다/.test(((cg.history || [])[0] || {}).note || '')) delete existing.closing;
                     stat.updated++;
                 } else {
-                    const newId = 'CTR-' + String(contractIdCounter++).padStart(4, '0');
+                    const newId = newContractId();
                     contracts.unshift(Object.assign({
                         id: newId, oppoId: '', partnerId: '', bizType: 'BtoC', value: 0, start: '', end: '',
                         status: '초안', paymentTerm: '일시불', autoRenew: false, memo: '', owner: '', discountRate: 0, specialType: '',
@@ -50490,6 +50716,8 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const seen = new Set();
             const preview = [];
 
+            // 새로 등록될 줄 수만큼 서버 번호를 미리 받아 둡니다 (2026-12-03, v1.1.62 — 남과 같은 번호 방지)
+            await reserveCustomerIds(countNewCompanyRows(rows.slice(found.row + 1), r => cell(r, 'name'), r => cell(r, 'businessNo')));
             rows.slice(found.row + 1).forEach(r => {
                 const name = cell(r, 'name');
                 if (!name) { stat.noName++; return; }
@@ -54140,6 +54368,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         }
 
         function openQuoteModal(quoteId = null) {
+            try { fillDocIdPool('quotes', 2); } catch (e) { /* 예전 방식으로 */ }   // 새 견적 · 재견적 · 불러오기 — 서버 번호 미리 받기 (v1.1.65)
             const modal = document.getElementById('quote-modal');
             const form = document.getElementById('quote-form');
             const customerSelect = document.getElementById('quote-customer-id');
@@ -54318,7 +54547,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 alert('견적이 수정되었습니다.');
             } else {
                 const history = [{ at: nowStamp(), by, text: `견적 작성 (상태: ${data.status})` }];
-                quotes.unshift({ id: 'QT-' + String(quoteIdCounter++).padStart(4, '0'), createdAt: today, updatedAt: today, ...data, history });
+                quotes.unshift({ id: newQuoteId(), createdAt: today, updatedAt: today, ...data, history });
                 alert('신규 견적이 작성되었습니다.');
             }
             renderQuotes();
@@ -54340,7 +54569,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             if (!src) return;
             if (!confirm(`'${src.id}' 견적을 기반으로 재견적을 작성하시겠습니까?\n새 견적번호로 복제되며 원본은 유지됩니다.`)) return;
 
-            const newId = 'QT-' + String(quoteIdCounter++).padStart(4, '0');
+            const newId = newQuoteId();
             const clone = {
                 ...src,
                 id: newId,
@@ -54455,7 +54684,11 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
 
 
         // 다음 견적번호 — 저장 전 견적서에도 번호를 미리 적어 둡니다 (영업본부 보완 2026-10-30). 저장하면 이 번호가 붙습니다
-        function quoteNextId() { return 'QT-' + String(quoteIdCounter).padStart(4, '0'); }
+        // 저장 전에 보여 주는 번호 — 받아 둔 서버 번호가 있으면 그것 (v1.1.65)
+        function quoteNextId() {
+            const n = (docIdPools.quotes || []).find(x => !docIdUsed('quotes', x));
+            return n ? docIdFormat('quotes', n) : 'QT-' + String(quoteIdCounter).padStart(4, '0');
+        }
         function buildQuoteDocHtml(q) {
             const customer = getQuoteCustomerInfo(q);
             const supplier = getQuoteSupplier(q);
@@ -69078,7 +69311,7 @@ ${gwZipBtnHtml(r.items.filter(it => it.fileUrl).map(it => ({ name: `${it.name ||
             let cust = customers.find(c => custMatchKey(c.name, c.businessNo) === want);
             if (!cust) {
                 cust = {
-                    id: 'c' + customerIdCounter++,
+                    id: newCompanyId(),
                     name: name, businessNo: bizNo,
                     ceo: String(ex.shopCeo || '').trim(),
                     phone: String(ex.shopPhone || '').trim(),

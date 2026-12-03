@@ -277,6 +277,20 @@
                 failed.delete(t + ':' + id);
                 return;
             } catch (err) {
+                // 같은 번호가 서버에 이미 있음(다른 사람이 같은 번호로 먼저 등록) — 다시 보내도 늘 거절되므로
+                // 다시 보내지 않고 화면에 알립니다 (2026-12-03, v1.1.62 — 예전엔 '인터넷 연결 확인' 으로만 보이고 계속 다시 보냈음)
+                if (isNew && err && String(err.code) === '23505') {
+                    failed.delete(t + ':' + id);
+                    const mine = e.data;
+                    // 내 화면의 그 번호 자리는 서버에 있는 (남의) 자료로 바꿔 둡니다
+                    try {
+                        const cur = await client.from(t).select('data,rev').eq('id', id).maybeSingle();
+                        if (cur && cur.data) m.set(id, { data: withId(cur.data.data || {}, id), rev: cur.data.rev || 1 });
+                    } catch (e2) { /* 못 읽으면 새로고침 때 맞춰집니다 */ }
+                    fire('kob-db-dup', { table: t, id, mine });
+                    fire('kob-db-change', { table: t, id, reason: 'dup' });
+                    return;
+                }
                 if (i < RETRY_MS.length) { await wait(RETRY_MS[i]); continue; }
                 // 끝내 못 보냈습니다 — 화면의 값은 그대로 두고(작업 내용 보존) 다시 보낼 목록에 넣습니다.
                 failed.set(t + ':' + id, { table: t, id, kind: isNew ? 'insert' : 'update' });
