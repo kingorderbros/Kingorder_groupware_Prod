@@ -47,7 +47,7 @@ export default {
         })());
         ctx.waitUntil((async () => {
             try {
-                const r = await syncBoth(env);
+                const r = await syncBoth(env, { source: 'cron' });
                 if (!r.ok) return;                       // 아직 연결 안 됨 — 조용히 넘어갑니다
                 const n = r.push.created + r.push.sent + r.push.deleted + r.pull.added + r.pull.updated + r.pull.deleted;
                 if (n) console.log('[구글캘린더]', JSON.stringify(r));

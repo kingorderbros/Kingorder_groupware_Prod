@@ -1217,7 +1217,7 @@ export async function onRequest(context) {
                 const me = await authAdmin(env).whoami(request);
                 if (!me) return json(401, { ok: false, error: '로그인이 필요합니다.' });
                 const input = await body();
-                try { return json(200, Object.assign({ ok: true }, await gcal.syncBoth(env, { minGapMs: input.force ? 0 : 20000 }))); }
+                try { return json(200, Object.assign({ ok: true }, await gcal.syncBoth(env, { minGapMs: input.force ? 0 : 20000, source: input.force ? 'admin' : 'browser' }))); }
                 catch (e) {
                     if (e.code === 'not-connected') return json(409, { ok: false, error: '먼저 [구글 캘린더 연결]을 클릭해 주세요.' });
                     return json(500, { ok: false, error: e.message });
@@ -1258,6 +1258,7 @@ export async function onRequest(context) {
                     googleEmail: acc ? str(acc.google_email) : '',
                     connectedAt: acc ? acc.connected_at : null,
                     lastError: acc ? acc.last_error : null,
+                    timing: await (async () => { try { const t = await g.syncState('__timing_max'); return t && t.sync_token ? Object.assign(JSON.parse(t.sync_token), { at: t.last_sync_at }) : null; } catch (e) { return null; } })(),
                     calendars: cals.map(c => ({ key: c.key, kind: c.kind, label: c.label, ready: !!c.google_calendar_id, shareState: c.share_state, error: c.last_error })),
                     planned: plan.wanted.length,
                     ready: plan.wanted.filter(w => madeKeys.has(w.key)).length,

@@ -195,6 +195,62 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
         ok('상태 · 준비 두 곳 모두 env 를 넘긴다', (route.match(/calendarPlan\(who\.users,[^\n]*, env\);/g) || []).length === 2);
     }
 
+    console.log('\n[9] 동기화 속도 측정 기록 (v1.1.68)');
+    {
+        const rows = {};
+        let boom = false;
+        const st = {
+            syncState: async k => { if (boom) throw new Error('db down'); return rows[k] || null; },
+            saveSyncState: async r => { if (boom) throw new Error('db down'); rows[r.google_calendar_id] = Object.assign({}, rows[r.google_calendar_id], r); }
+        };
+        const cals = [['cal:a', 120], ['cal:b', 900], ['cal:c', 40], ['cal:d', 700], ['cal:e', 10], ['cal:f', 500]];
+        await G.recordTiming(st, { total: 3000, build: 100, push: 200, pull: 2700, cals: 6 }, cals, 'browser');
+        const first = JSON.parse(rows['__timing_max'].sync_token);
+        eq('처음 1회는 남긴다 — 합계', first.total, 3000);
+        eq('부른 곳', first.src, 'browser');
+        eq('느린 캘린더는 5개만, 가장 느린 것부터', first.slow.map(x => x.k).join(','), 'cal:b,cal:d,cal:f,cal:a,cal:c');
+        eq('캘린더 이름(key) 외 일정 내용은 없다', Object.keys(first.slow[0]).sort().join(','), 'k,ms');
+        await G.recordTiming(st, { total: 1000, build: 1, push: 1, pull: 998, cals: 6 }, cals, 'cron');
+        eq('더 빠른 회차는 덮어쓰지 않는다', JSON.parse(rows['__timing_max'].sync_token).total, 3000);
+        await G.recordTiming(st, { total: 9000, build: 1, push: 1, pull: 8998, cals: 6 }, cals, 'cron');
+        const worse = JSON.parse(rows['__timing_max'].sync_token);
+        eq('더 느린 회차는 덮어쓴다', worse.total, 9000);
+        eq('덮어쓴 부른 곳', worse.src, 'cron');
+        rows['__timing_max'].last_sync_at = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+        await G.recordTiming(st, { total: 500, build: 1, push: 1, pull: 498, cals: 6 }, cals, 'admin');
+        eq('24시간이 지나면 더 빨라도 새로 남긴다', JSON.parse(rows['__timing_max'].sync_token).total, 500);
+        boom = true;
+        let threw = false;
+        try { await G.recordTiming(st, { total: 1, build: 0, push: 0, pull: 1, cals: 0 }, [], ''); } catch (e) { threw = true; }
+        ok('기록이 실패해도 동기화를 막지 않는다(던지지 않음)', !threw);
+        boom = false;
+        rows['__timing_max'].sync_token = 'not-json';
+        rows['__timing_max'].last_sync_at = new Date().toISOString();
+        await G.recordTiming(st, { total: 77, build: 0, push: 0, pull: 77, cals: 0 }, [], 'browser');
+        eq('저장값이 깨졌으면 새 값으로 바꾼다', JSON.parse(rows['__timing_max'].sync_token).total, 77);
+    }
+
+    console.log('\n[10] 받기 — 캘린더별 걸린 시간을 모은다 (v1.1.68)');
+    {
+        const calsPull = [{ key: 'cal:x', google_calendar_id: 'gx' }, { key: 'cal:y', google_calendar_id: 'gy' }, { key: 'cal:none' }];
+        const saved = [];
+        const st = {
+            calendars: async () => calsPull,
+            syncState: async () => ({ sync_token: 't' }),
+            saveSyncState: async r => { saved.push(r.google_calendar_id); }
+        };
+        const origFetch = globalThis.fetch;
+        const body = { access_token: 'a', expires_in: 3600, items: [], nextSyncToken: 'n' };
+        globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
+        try {
+            const out = await G.syncPull({ GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' }, Object.assign(st, { account: async () => ({ refresh_token: 'r' }) }), ctx);
+            eq('준비된 캘린더만(2개) 시간을 잰다', out.calMs.length, 2);
+            eq('캘린더 이름과 숫자(ms) 쌍', out.calMs.map(x => x[0]).join(','), 'cal:x,cal:y');
+            ok('걸린 시간은 0 이상의 숫자', out.calMs.every(x => typeof x[1] === 'number' && x[1] >= 0));
+            eq('오류 없음', out.errors.length, 0);
+        } finally { globalThis.fetch = origFetch; }
+    }
+
     console.log(`\n=========== 통과 ${pass} · 실패 ${fail} ===========`);
     process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

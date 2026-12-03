@@ -501,11 +501,12 @@ export async function syncPush(env, store, ctx) {
 //   캘린더마다 "지난번 이후 바뀐 것만" 받아 옵니다.
 // ---------------------------------------------------------------------------
 export async function syncPull(env, store, ctx) {
-    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [] };
+    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [] };
     const cals = (await store.calendars() || []).filter(c => c.google_calendar_id);
 
     for (const cal of cals) {
         const calId = cal.google_calendar_id;
+        const tCal = Date.now();                      // 캘린더 하나에 걸린 시간 (속도 측정용, v1.1.68)
         try {
             const st = await store.syncState(calId);
             let res;
@@ -565,6 +566,7 @@ export async function syncPull(env, store, ctx) {
             out.errors.push({ calendar: cal.key, error: e.message });
             await store.saveSyncState({ google_calendar_id: calId, last_error: e.message, last_sync_at: new Date().toISOString() }).catch(() => {});
         }
+        out.calMs.push([cal.key, Date.now() - tCal]);
     }
     return out;
 }
@@ -584,10 +586,33 @@ export async function syncBoth(env, opts) {
             return { ok: true, skipped: '방금 동기화되었습니다.' };
         }
     }
+    const t0 = Date.now();
     const ctx = await buildContext(env, store);
+    const t1 = Date.now();
     const push = await syncPush(env, store, ctx);
+    const t2 = Date.now();
     const pull = await syncPull(env, store, ctx);
-    return { ok: true, push, pull };
+    const t3 = Date.now();
+    const ms = { total: t3 - t0, build: t1 - t0, push: t2 - t1, pull: t3 - t2, cals: (pull.calMs || []).length };
+    await recordTiming(store, ms, pull.calMs, (opts && opts.source) || '');
+    return { ok: true, push, pull, ms };
+}
+
+// 속도 측정 (v1.1.68) — 동기화가 왜 느린지 숫자로 보려고, 최근 24시간 중 가장 오래 걸린 1회를 남깁니다.
+// 단계별 시간(준비 · 보내기 · 받기)과 가장 느린 캘린더 5개, 부른 곳(cron · 화면 · 관리자)만 남기고 일정 내용은 남기지 않습니다.
+// 기록이 실패해도 동기화에는 영향이 없습니다. 관리자 상태 조회(/api/calendar/status)의 timing 에서 읽습니다.
+export async function recordTiming(store, ms, calMs, source) {
+    try {
+        const cur = await store.syncState('__timing_max');
+        let curTotal = -1, fresh = false;
+        if (cur && cur.last_sync_at && Date.now() - new Date(cur.last_sync_at).getTime() < 24 * 3600 * 1000) {
+            fresh = true;
+            try { curTotal = Number(JSON.parse(cur.sync_token).total) || 0; } catch (e) { curTotal = 0; }
+        }
+        if (fresh && ms.total <= curTotal) return;
+        const slow = (calMs || []).slice().sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => ({ k: x[0], ms: x[1] }));
+        await store.saveSyncState({ google_calendar_id: '__timing_max', sync_token: JSON.stringify(Object.assign({}, ms, { src: source, slow })), last_sync_at: new Date().toISOString(), last_error: null });
+    } catch (e) { /* 측정 기록 실패는 무시 */ }
 }
 
 // 연결된 구글 계정 주소 — userinfo 는 범위가 달라 못 읽으므로 캘린더 쪽에서 가져옵니다
