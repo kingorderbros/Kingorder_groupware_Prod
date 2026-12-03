@@ -259,7 +259,7 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
         const tokens = { g3: 'old-token', g9: null };               // g3 = 표식이 낡음(410), g9 = 구글 오류(500)
         const st = {
             calendars: async () => calsPull,
-            syncState: async k => ({ sync_token: tokens[k] === undefined ? 'tok' : tokens[k] }),
+            syncState: async k => ({ sync_token: tokens[k] === undefined ? null : tokens[k] }),   // 표식 없음 = 처음 받기라 저장됨
             saveSyncState: async r => { savedOrder.push(r.google_calendar_id + (r.last_error ? '!' : '')); },
             account: async () => ({ refresh_token: 'r' })
         };
@@ -297,6 +297,52 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
             eq('처리(저장)는 캘린더 순서대로', savedOrder.map(x => x.replace('!', '')).join(','), calsPull.map(c => c.google_calendar_id).join(','));
             ok('오류 캘린더는 오류로 기록, 나머지는 정상 기록', savedOrder.includes('g9!') && !savedOrder.includes('g0!'));
             ok('조회에 걸린 전체 시간(fetchMs)을 남긴다', typeof out.fetchMs === 'number' && out.fetchMs > 0);
+        } finally { globalThis.fetch = origFetch; }
+    }
+
+    console.log('\n[12] 받기 — 바뀐 것 없는 캘린더는 상태 저장을 건너뛴다 (v1.1.70)');
+    {
+        // 캘린더별 처음 상태(st)와 구글이 돌려줄 일정(items)을 정해 두고, 저장된 곳을 센다
+        const CASES = {
+            same:   { st: { sync_token: 't1' },                                 items: [] },                    // 건너뜀
+            changed:{ st: { sync_token: 't1' },                                 items: [{ id: 'e1', status: 'cancelled' }] },   // 저장
+            first:  { st: null,                                                 items: [] },                    // 처음 — 저장
+            notoken:{ st: { sync_token: null },                                 items: [] },                    // 표식 없음 — 저장
+            hadErr: { st: { sync_token: 't1', last_error: '이전 오류' },        items: [] },                    // 오류 지우기 — 저장
+            stale:  { st: { sync_token: 'old' },                                items: [], gone: true }         // 410 — 저장
+        };
+        const keys = Object.keys(CASES);
+        const calsPull = keys.map(k => ({ key: 'cal:' + k, google_calendar_id: 'g-' + k }));
+        const saved = {};
+        const st = {
+            calendars: async () => calsPull,
+            syncState: async id => CASES[id.slice(2)].st,
+            saveSyncState: async r => { saved[r.google_calendar_id.slice(2)] = r; },
+            linkByEvent: async () => null,
+            account: async () => ({ refresh_token: 'r' })
+        };
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = async url => {
+            url = String(url);
+            const j = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+            if (!url.includes('/events')) return j(200, { access_token: 'a', expires_in: 3600 });
+            const k = decodeURIComponent(url.split('/calendars/')[1].split('/events')[0]).slice(2);
+            if (CASES[k].gone && /syncToken=/.test(url)) return j(410, { error: { message: 'gone' } });
+            return j(200, { items: CASES[k].items, nextSyncToken: 'new-' + k });
+        };
+        G.forgetToken();
+        try {
+            const out = await G.syncPull({ GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' }, st, ctx);
+            eq('오류 없음', out.errors.length, 0);
+            ok('바뀐 것 없음(same)은 저장하지 않는다', !('same' in saved));
+            ok('바뀐 일정이 있으면(changed) 저장한다', 'changed' in saved);
+            eq('저장하는 표식은 새 표식', saved.changed && saved.changed.sync_token, 'new-changed');
+            ok('처음 받는 캘린더(first)는 저장한다', 'first' in saved);
+            ok('표식이 없던 캘린더(notoken)는 저장한다', 'notoken' in saved);
+            ok('지난 오류가 남은 캘린더(hadErr)는 저장해 오류를 지운다', 'hadErr' in saved && saved.hadErr.last_error === null);
+            ok('표식이 낡아 다시 받은 캘린더(stale, 410)는 빈 결과여도 새 표식을 저장한다', 'stale' in saved && saved.stale.sync_token === 'new-stale');
+            eq('건너뛴 수', out.stateSkipped, 1);
+            eq('저장한 수', Object.keys(saved).length, keys.length - 1);
         } finally { globalThis.fetch = origFetch; }
     }
 

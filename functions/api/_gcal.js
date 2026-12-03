@@ -502,7 +502,7 @@ export async function syncPush(env, store, ctx) {
 // ---------------------------------------------------------------------------
 const PULL_PARALLEL = 6;                 // 구글에 동시에 묻는 캘린더 수
 export async function syncPull(env, store, ctx) {
-    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [], fetchMs: 0 };
+    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [], fetchMs: 0, stateSkipped: 0 };
     const cals = (await store.calendars() || []).filter(c => c.google_calendar_id);
 
     // 구글에 묻는 부분만 PULL_PARALLEL 개씩 동시에 합니다 (v1.1.69 — 캘린더 47개를 순서대로 물으면 23초 걸렸음).
@@ -518,13 +518,14 @@ export async function syncPull(env, store, ctx) {
                 const calId = cals[i].google_calendar_id, t = Date.now();
                 try {
                     const st = await store.syncState(calId);
-                    let res;
+                    let res, reset = false;
                     try { res = await listChanges(env, store, calId, st && st.sync_token); }
                     catch (e) {
                         if (e.status !== 410) throw e;
                         res = await listChanges(env, store, calId, null);      // 표식이 낡으면 처음부터 다시
+                        reset = true;                                          // 새 표식을 꼭 저장해야 합니다
                     }
-                    fetched[i] = { st, res, ms: Date.now() - t };
+                    fetched[i] = { st, res, reset, ms: Date.now() - t };
                 } catch (e) { fetched[i] = { err: e, ms: Date.now() - t }; }
             }
         };
@@ -585,7 +586,11 @@ export async function syncPull(env, store, ctx) {
                 if (before) out.updated++; else out.added++;
             }
 
-            await store.saveSyncState({ google_calendar_id: calId, sync_token: res.syncToken || (st && st.sync_token) || null, last_sync_at: new Date().toISOString(), last_error: null });
+            // 바뀐 것이 없으면 상태를 다시 저장하지 않습니다 (v1.1.70 — 47개를 저장하느라 5.4초 걸렸음, 건당 약 0.11초).
+            // 지난번 표식은 그대로 쓸 수 있고(받아 보면 같은 빈 결과), 캘린더별 last_sync_at 은 어디서도 읽지 않습니다.
+            // 저장해야 하는 경우: 바뀐 일정이 있음 · 표식이 없었음(처음) · 지난 오류를 지워야 함 · 표식이 낡아 처음부터 다시 받음(410).
+            if (res.items.length === 0 && !f.reset && st && st.sync_token && !st.last_error) out.stateSkipped++;
+            else await store.saveSyncState({ google_calendar_id: calId, sync_token: res.syncToken || (st && st.sync_token) || null, last_sync_at: new Date().toISOString(), last_error: null });
         } catch (e) {
             out.errors.push({ calendar: cal.key, error: e.message });
             await store.saveSyncState({ google_calendar_id: calId, last_error: e.message, last_sync_at: new Date().toISOString() }).catch(() => {});
@@ -617,7 +622,7 @@ export async function syncBoth(env, opts) {
     const t2 = Date.now();
     const pull = await syncPull(env, store, ctx);
     const t3 = Date.now();
-    const ms = { total: t3 - t0, build: t1 - t0, push: t2 - t1, pull: t3 - t2, fetch: pull.fetchMs || 0, cals: (pull.calMs || []).length };
+    const ms = { total: t3 - t0, build: t1 - t0, push: t2 - t1, pull: t3 - t2, fetch: pull.fetchMs || 0, skipSave: pull.stateSkipped || 0, cals: (pull.calMs || []).length };
     await recordTiming(store, ms, pull.calMs, (opts && opts.source) || '');
     return { ok: true, push, pull, ms };
 }
