@@ -99,6 +99,11 @@ srv.listen(8806,async()=>{const br=await pp.launch({executablePath:'/Application
    await new Promise(s=>setTimeout(s,100));
    const againW=WORK_CENTERS.ops.works.find(w=>w.title==='AS 시험');
    r.workResaved=againW?againW.id:'(없음)'; r.workSavedCall=wSaved.includes(r.workResaved);
+   // v1.1.67 — 계약 · 견적 · 업무는 쓰고 나서 다시 받지 않음, 창을 열 때 1개
+   docIdPools.contracts.length=0; const rc0=rpcCalls;
+   openContractModal(); await new Promise(s=>setTimeout(s,50)); r.ctrOnOpen=docIdPools.contracts.length; try{closeContractModal();}catch(e){}
+   newContractId(); await new Promise(s=>setTimeout(s,50)); r.ctrAfterUse=docIdPools.contracts.length;
+   openContractModal('CTR-0001'); await new Promise(s=>setTimeout(s,50)); r.ctrOnEdit=docIdPools.contracts.length; try{closeContractModal();}catch(e){}
    window.kobDb=real;
    return r;
  });
@@ -124,6 +129,9 @@ srv.listen(8806,async()=>{const br=await pp.launch({executablePath:'/Application
    '운영 접수번호 미리보기 · 실제 번호 W-…0101':out.opsPreview===out.opsId&&/0101$/.test(out.opsId),
    '영업 접수번호 S-…0201':/^S-.*0201$/.test(out.salesId),
    '업무(AS) 같은 번호 거절 → 새 번호로 다시 저장':out.workResaved!=='(없음)'&&!/0500$/.test(out.workResaved)&&out.workSavedCall,
+   '계약 창 열 때 1개만 받음':out.ctrOnOpen===1,
+   '계약 번호 쓰고 나서 다시 받지 않음(번호 안 건너뜀)':out.ctrAfterUse===0,
+   '기존 계약 수정 창은 번호 안 받음':out.ctrOnEdit===0,
    '화면 오류 없음':errs.length===0,
  };
  console.log(JSON.stringify(out,null,1));

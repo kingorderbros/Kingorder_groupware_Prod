@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.66', calendar: '1.0.10', date: '2026-12-04' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.67', calendar: '1.0.10', date: '2026-12-04' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -12547,7 +12547,6 @@ const QUOTE_TEMPLATES = [
             // 예전 파트너사 목록을 업체 표로 한 번 옮깁니다 (2026-10-05 업체 통합 — 이미 옮겼으면 아무것도 안 함)
             migrateCompaniesOnce().then(r => { if (r && (r.moved || r.fixed) && typeof renderCompanies === 'function') renderCompanies(); }).catch(() => {});
             try { fillCustomerIdPool(3); } catch (e) { /* 예전 방식으로 */ }   // 새 업체 번호를 서버에서 미리 받아 둡니다 (v1.1.64 — 로그인 직후)
-            try { Object.keys(DOC_ID_KINDS).forEach(k => fillDocIdPool(k, 2)); } catch (e) { /* 예전 방식으로 */ }   // 계약 · 견적 · 상담 · 협업 · 업무 번호도 (v1.1.65~66)
             syncDeptMenuNames();       // 사이드바 본부 이름도 조직 마스터를 따릅니다
             renderPersonalDashboard(userName, role);
             if (canViewTeam(level)) renderTeamOverview();
@@ -16012,6 +16011,7 @@ const QUOTE_TEMPLATES = [
         }
 
         function openTaskModal(dept) {
+            try { fillDocIdPool('collab', 1); } catch (e) { /* 예전 방식으로 */ }   // 새 협업 요청 — 서버 번호 미리 받기 (v1.1.67)
             document.getElementById('task-modal').classList.remove('hidden');
             document.getElementById('task-dept').value = dept;
             document.getElementById('task-modal-title').innerText = '협업요청 등록';
@@ -40726,13 +40726,15 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             return docIdBusy[kind].then(() => pool.length);
         }
         // 받아 둔 번호 하나 꺼내기 (이미 쓰인 번호는 건너뜀) — 없으면 0
+        // v1.1.67: 계약 · 견적 · 접수번호는 화면에 보이므로 로그인 때 미리 받지 않고, 등록 창을 열거나 입력을 시작할 때 1개만 받습니다
+        //          (미리 받아 두고 쓰지 않으면 번호가 건너뛰었음). 쓴 뒤에도 다시 받지 않습니다.
+        //          서버 번호가 없을 때(창 없이 바로 만드는 AS→택배 등)는 화면 번호 + 같은 번호면 새 번호로 다시 저장.
         function takeDocId(kind) {
             const pool = docIdPools[kind];
             while (pool.length) {
                 const n = pool.shift();
-                if (!docIdUsed(kind, n)) { fillDocIdPool(kind, 3); return n; }
+                if (!docIdUsed(kind, n)) return n;
             }
-            fillDocIdPool(kind, 3);
             return 0;
         }
         function newContractId() {
@@ -40839,6 +40841,14 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 showAppToast(`'${String(name).slice(0, 30)}' ${what}은(는) 다른 직원이 같은 번호로 먼저 등록해 저장되지 않았습니다. 새로고침한 뒤 다시 등록해 주세요.`, 'red');
             }
         }
+        // 운영 · 영업업무센터 접수 양식(AS · 설치 · 배송 · 메뉴 · 유통 · 상담)에 입력을 시작하면 접수번호를 서버에서 1개 받아 둡니다 (v1.1.67)
+        document.addEventListener('focusin', (e) => {
+            const f = e.target && e.target.closest && e.target.closest('form[data-intake-confirm]');
+            if (!f) return;
+            const kind = 'works_' + f.getAttribute('data-intake-confirm');
+            if (!DOC_ID_KINDS[kind] || docIdPools[kind].length) return;
+            fillDocIdPool(kind, 1).then(() => { try { const el = wcEl(kind.slice(6), 'intake-no'); if (el) el.textContent = nextWorkNo(kind.slice(6)); } catch (err) { /* 미리보기 번호만 바꿈 */ } });
+        });
         // 열린 업체 창의 번호 바꾸기 — from 번호를 들고 있는 창만 (from 이 '' 이면 비워 둔 창)
         function repointOpenCompanyWindows(from, to) {
             const open = id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); };
@@ -42332,6 +42342,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         document.addEventListener('keydown', e => { if (e.key === 'Escape') { const m = document.getElementById('case-detail-modal'); if (m && !m.classList.contains('hidden')) closeCaseDetail(); } });
 
         function openCaseModal(caseId = null) {
+            if (!caseId) { try { fillDocIdPool('cases', 1); } catch (e) { /* 예전 방식으로 */ } }   // 새 상담 — 서버 번호 미리 받기 (v1.1.67)
             const modal = document.getElementById('case-modal');
             const form = document.getElementById('case-form');
             const customerSelect = document.getElementById('case-customer-id');
@@ -44267,7 +44278,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         }
 
         function openContractModal(contractId = null) {
-            if (!contractId) { try { fillDocIdPool('contracts', 2); } catch (e) { /* 예전 방식으로 */ } }   // 새 계약 — 서버 번호 미리 받기 (v1.1.65)
+            if (!contractId) { try { fillDocIdPool('contracts', 1); } catch (e) { /* 예전 방식으로 */ } }   // 새 계약 — 서버 번호 미리 받기 (v1.1.65~67)
             const modal = document.getElementById('contract-modal');
             const form = document.getElementById('contract-form');
             const customerSelect = document.getElementById('contract-customer-id');
@@ -54429,7 +54440,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         }
 
         function openQuoteModal(quoteId = null) {
-            try { fillDocIdPool('quotes', 2); } catch (e) { /* 예전 방식으로 */ }   // 새 견적 · 재견적 · 불러오기 — 서버 번호 미리 받기 (v1.1.65)
+            if (!quoteId) { try { fillDocIdPool('quotes', 1); } catch (e) { /* 예전 방식으로 */ } }   // 새 견적 — 서버 번호 미리 받기 (v1.1.65~67)
             const modal = document.getElementById('quote-modal');
             const form = document.getElementById('quote-form');
             const customerSelect = document.getElementById('quote-customer-id');
@@ -54519,6 +54530,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             if (!id) { alert('불러올 견적을 선택해 주세요.'); return; }
             if (!quotes.some(q => q.id === id)) return;
             openQuoteModal(id);
+            try { fillDocIdPool('quotes', 1).then(() => { const el = document.getElementById('quote-modal-number'); if (el && !document.getElementById('edit-quote-id').value) el.innerText = quoteNextId() + ' (저장 시 확정) · ' + id + ' 에서 불러옴'; }); } catch (e) { /* 예전 방식으로 */ }   // v1.1.67
             document.getElementById('quote-modal-title').innerText = '신규 견적 작성';
             document.getElementById('quote-modal-number').innerText = quoteNextId() + ' (저장 시 확정) · ' + id + ' 에서 불러옴';
             document.getElementById('edit-quote-id').value = '';
@@ -54625,10 +54637,11 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         }
 
         // 재견적: 발송된 견적을 복제해 새 견적번호의 초안으로 생성 후 편집 모달 오픈
-        function requoteQuote(quoteId) {
+        async function requoteQuote(quoteId) {
             const src = quotes.find(q => q.id === quoteId);
             if (!src) return;
             if (!confirm(`'${src.id}' 견적을 기반으로 재견적을 작성하시겠습니까?\n새 견적번호로 복제되며 원본은 유지됩니다.`)) return;
+            try { await fillDocIdPool('quotes', 1); } catch (e) { /* 예전 방식으로 */ }   // 새 견적번호를 서버에서 (v1.1.67)
 
             const newId = newQuoteId();
             const clone = {
