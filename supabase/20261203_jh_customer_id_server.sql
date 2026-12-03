@@ -44,7 +44,8 @@ grant execute on function public.next_customer_ids(int) to authenticated;
 select (select max((substring(id from '^c([0-9]+)$'))::bigint) from public.customers where id ~ '^c[0-9]+$') as "지금 가장 큰 업체 번호",
        (select n from public.id_counters where kind = 'customers') as "서버 카운터(처음엔 비어 있음)";
 
--- ---------- 계약(CTR-0001) · 견적(QT-0001) 번호도 서버에서 (v1.1.65) ----------
+-- ---------- 계약(CTR-0001) · 견적(QT-0001) 번호도 서버에서 (v1.1.65) · 상담 · 협업 · 업무(AS 포함) (v1.1.66) ----------
+-- v1.1.66 추가분만 다시 실행해도 됨 (create or replace)
 -- 같은 문제: 화면이 '내 목록의 가장 큰 번호 + 1' 로 만들어 두 사람이 같은 번호를 만들 수 있었음
 create or replace function public.next_doc_ids(p_kind text, p_count int default 1)
 returns bigint
@@ -62,6 +63,15 @@ begin
         select coalesce(max((substring(id from '^CTR-([0-9]+)$'))::bigint), 0) into v_max from public.contracts where id ~ '^CTR-[0-9]+$';
     elsif p_kind = 'quotes' then
         select coalesce(max((substring(id from '^QT-([0-9]+)$'))::bigint), 0) into v_max from public.quotes where id ~ '^QT-[0-9]+$';
+    -- v1.1.66 상담(CASE-0001) · 협업 요청(collab_12) · 운영업무센터(W-2608-0001, AS 포함) · 영업업무센터(S-2608-0001)
+    elsif p_kind = 'cases' then
+        select coalesce(max((substring(id from '^CASE-([0-9]+)$'))::bigint), 0) into v_max from public.cases where id ~ '^CASE-[0-9]+$';
+    elsif p_kind = 'collab' then
+        select coalesce(max((substring(id from 'collab_([0-9]+)$'))::bigint), 0) into v_max from public.collab_requests where id ~ 'collab_[0-9]+$';
+    elsif p_kind = 'works_ops' then
+        select coalesce(max((substring(id from '^W-2608-([0-9]+)$'))::bigint), 0) into v_max from public.works where id ~ '^W-2608-[0-9]+$';
+    elsif p_kind = 'works_sales' then
+        select coalesce(max((substring(id from '^S-2608-([0-9]+)$'))::bigint), 0) into v_max from public.works where id ~ '^S-2608-[0-9]+$';
     else
         raise exception '모르는 번호 종류: %', p_kind using errcode = '22023';
     end if;

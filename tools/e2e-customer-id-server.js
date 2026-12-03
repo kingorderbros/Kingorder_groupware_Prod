@@ -19,7 +19,7 @@ srv.listen(8806,async()=>{const br=await pp.launch({executablePath:'/Application
    const fake=Object.create(real);
    Object.defineProperty(fake,'mode',{get:()=> 'supabase'});
    Object.defineProperty(fake,'authed',{get:()=> true});
-   const docMax={contracts:10,quotes:20}, docCnt={contracts:0,quotes:0};
+   const docMax={contracts:10,quotes:20,cases:7,collab:40,works_ops:100,works_sales:200}, docCnt={contracts:0,quotes:0,cases:0,collab:0,works_ops:0,works_sales:0};
    fake.rpc=async(name,args)=>{ rpcCalls++; if(rpcFail) throw new Error('함수 없음');
      const k=args.p_count||1;
      if(name==='next_doc_ids'){ const kd=args.p_kind; docCnt[kd]=Math.max(docCnt[kd],docMax[kd])+k; return docCnt[kd]-k+1; }
@@ -85,6 +85,20 @@ srv.listen(8806,async()=>{const br=await pp.launch({executablePath:'/Application
    r.qtResaved=(quotes.find(q=>q.customerName==='내 견적')||{}).id||'(없음)';
    r.qtOtherKept=(quotes.find(q=>q.id==='QT-0030')||{}).customerName;
    try{closeQuoteModal();}catch(e){}
+   // v1.1.66 — 상담 · 협업 요청 · 운영/영업 업무(AS 포함)
+   cases.splice(0,cases.length,{id:'CASE-0002'});
+   collabRequests.splice(0,collabRequests.length,{id:'collab_5'});
+   WORK_CENTERS.ops.works.splice(0,WORK_CENTERS.ops.works.length,{id:WORK_CENTERS.ops.seqPrefix+'0009'});
+   ['cases','collab','works_ops','works_sales'].forEach(k=>{docIdPools[k].length=0;});
+   await Promise.all(['cases','collab','works_ops','works_sales'].map(k=>fillDocIdPool(k,2)));
+   r.caseId=newCaseId(); r.collabId=newCollabId(); r.opsPreview=nextWorkNo('ops'); r.opsId=newWorkId('ops'); r.salesId=newWorkId('sales');
+   // 업무(AS)가 같은 번호로 거절됨 → 새 번호로 다시 저장
+   const wSaved=[]; fake.save=(t,row)=>{ if(t==='works') wSaved.push(row.id); return Promise.resolve(); };
+   const oldW=WORK_CENTERS.ops.seqPrefix+'0500';
+   window.dispatchEvent(new CustomEvent('kob-db-dup',{detail:{table:'works',id:oldW,mine:{id:oldW,center:'ops',title:'AS 시험',status:'received'}}}));
+   await new Promise(s=>setTimeout(s,100));
+   const againW=WORK_CENTERS.ops.works.find(w=>w.title==='AS 시험');
+   r.workResaved=againW?againW.id:'(없음)'; r.workSavedCall=wSaved.includes(r.workResaved);
    window.kobDb=real;
    return r;
  });
@@ -105,6 +119,11 @@ srv.listen(8806,async()=>{const br=await pp.launch({executablePath:'/Application
    '견적 저장 전 표시 번호도 서버 번호':out.qtPreview==='QT-0022',
    '견적 같은 번호 거절 → 열린 창 · 새 번호로 다시 저장':out.qtRepointed!=='QT-0030'&&/^QT-\d{4}$/.test(out.qtResaved)&&out.qtResaved!=='QT-0030'&&out.qtRepointed===out.qtResaved,
    '남의 견적은 그대로':out.qtOtherKept==='남의 견적',
+   '상담 번호 CASE-0008':out.caseId==='CASE-0008',
+   '협업 번호 collab_41':out.collabId==='collab_41',
+   '운영 접수번호 미리보기 · 실제 번호 W-…0101':out.opsPreview===out.opsId&&/0101$/.test(out.opsId),
+   '영업 접수번호 S-…0201':/^S-.*0201$/.test(out.salesId),
+   '업무(AS) 같은 번호 거절 → 새 번호로 다시 저장':out.workResaved!=='(없음)'&&!/0500$/.test(out.workResaved)&&out.workSavedCall,
    '화면 오류 없음':errs.length===0,
  };
  console.log(JSON.stringify(out,null,1));

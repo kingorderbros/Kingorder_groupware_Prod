@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.65', calendar: '1.0.10', date: '2026-12-03' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.66', calendar: '1.0.10', date: '2026-12-04' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -11082,7 +11082,7 @@ const QUOTE_TEMPLATES = [
             // 새 자료가 남과 같은 번호여서 저장되지 않은 경우 (v1.1.62) — 업체는 새 번호로 다시 저장하므로 여기서는 그 밖의 자료만
             window.addEventListener('kob-db-dup', (e) => {
                 const d = (e && e.detail) || {};
-                if (d.table === 'customers' || d.table === 'contracts' || d.table === 'quotes') return;
+                if (['customers', 'contracts', 'quotes', 'cases', 'collab_requests', 'works'].includes(d.table)) return;
                 console.error('[저장] 같은 번호가 이미 있어 저장되지 않았습니다', d.table, d.id, d.mine);
                 try { showAppToast('다른 직원이 같은 번호로 먼저 등록해 방금 등록한 내용이 저장되지 않았습니다. 새로고침한 뒤 다시 등록해 주세요.', 'red'); } catch (err) { /* 화면 준비 전 */ }
             });
@@ -12547,7 +12547,7 @@ const QUOTE_TEMPLATES = [
             // 예전 파트너사 목록을 업체 표로 한 번 옮깁니다 (2026-10-05 업체 통합 — 이미 옮겼으면 아무것도 안 함)
             migrateCompaniesOnce().then(r => { if (r && (r.moved || r.fixed) && typeof renderCompanies === 'function') renderCompanies(); }).catch(() => {});
             try { fillCustomerIdPool(3); } catch (e) { /* 예전 방식으로 */ }   // 새 업체 번호를 서버에서 미리 받아 둡니다 (v1.1.64 — 로그인 직후)
-            try { fillDocIdPool('contracts', 2); fillDocIdPool('quotes', 2); } catch (e) { /* 예전 방식으로 */ }   // 계약 · 견적 번호도 (v1.1.65)
+            try { Object.keys(DOC_ID_KINDS).forEach(k => fillDocIdPool(k, 2)); } catch (e) { /* 예전 방식으로 */ }   // 계약 · 견적 · 상담 · 협업 · 업무 번호도 (v1.1.65~66)
             syncDeptMenuNames();       // 사이드바 본부 이름도 조직 마스터를 따릅니다
             renderPersonalDashboard(userName, role);
             if (canViewTeam(level)) renderTeamOverview();
@@ -16201,13 +16201,13 @@ const QUOTE_TEMPLATES = [
                     alert('지시 대상을 한 명 이상 선택해 주세요.');
                     return;
                 }
-                const groupId = 'dir_' + directiveGroupCounter++;
+                const groupId = gwUid('dir_');   // 묶음 표시 — 시각 + 난수라 다른 사람과 겹치지 않음 (v1.1.66, 예전 dir_숫자는 그대로 읽음)
                 const dirCc = ccPicked('task-cc');   // 참조 (2026-11-27)
                 // 지시 대상 수만큼 첨부를 복사해 붙입니다 (열람 표시가 대상자별로 따로 남도록)
                 const dirFiles = takeCollabRequestFiles(targets.length);
                 targets.forEach((who, i) => {
                     collabRequests.push({
-                        id: 'collab_' + collabIdCounter++,
+                        id: newCollabId(),
                         type: 'directive',
                         title,
                         description,
@@ -16257,7 +16257,7 @@ const QUOTE_TEMPLATES = [
                 if (whoList.length > 1 && whoList.length === allBoxes) whoList = [];
                 const reqFiles = takeCollabRequestFiles(1);
                 const newReq = {
-                    id: 'collab_' + collabIdCounter++,
+                    id: newCollabId(),
                     type: type,
                     title,
                     description,
@@ -34565,8 +34565,9 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
 
         // 다음에 매겨질 접수번호 — 실제 채번은 등록할 때 하고, 여기서는 미리보기만 합니다.
         function nextWorkNo(key) {
-            const c = wcDef(key);
-            return c.seqPrefix + String(c.seq).padStart(4, '0');
+            const c = wcDef(key), kind = 'works_' + key;
+            const n = DOC_ID_KINDS[kind] ? (docIdPools[kind] || []).find(x => !docIdUsed(kind, x)) : 0;   // 받아 둔 서버 번호 (v1.1.66)
+            return n ? docIdFormat(kind, n) : c.seqPrefix + String(c.seq).padStart(4, '0');
         }
 
         // 접수대장 형식('업무접수')의 자동 항목 채우기
@@ -35483,7 +35484,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const now = new Date();
 
             const work = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId(key),
                 customerId: free ? '' : st.customerId,
                 company: free ? prospectName : (cust ? cust.name : ''),     // 상호명 (조회한 고객 · 영업활동은 직접 적은 상호)
                 contact: free ? String((wcEl(key, 'intake-prospect-contact') || {}).value || '').trim()
@@ -36076,7 +36077,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const now = new Date();
             const device = asShipDevice(w);
             const dlv = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId(key),
                 customerId: w.customerId,
                 company: w.company || (cust ? cust.name : ''),
                 contact: w.contact || (cust ? (cust.phone || '') : ''),
@@ -36288,7 +36289,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const now = new Date();
 
             const work = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId(key),
                 customerId: st.customerId,
                 company: cust ? cust.name : '',
                 contact: val('ins-contact'),
@@ -37668,7 +37669,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const now = new Date();
 
             const work = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId(key),
                 customerId: st.customerId,
                 company: cust ? cust.name : '',
                 contact: val('dlv-contact'),
@@ -38058,7 +38059,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const now = new Date();
 
             const work = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId(key),
                 customerId: st.customerId,
                 company: cust ? cust.name : '',
                 contact: val('mnu-contact'),
@@ -38376,7 +38377,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const now = new Date();
 
             const work = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId(key),
                 customerId: st.customerId,
                 company: cust ? cust.name : '',                   // 파트너명
                 contact: val('dst-contact'),
@@ -38870,7 +38871,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const now = new Date();
 
             const work = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId(key),
                 customerId: st.customerId,
                 company: cust ? cust.name : '',
                 contact: val(cfg.short + '-contact'),
@@ -40690,12 +40691,21 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         // ---------- 계약(CTR-0001) · 견적(QT-0001) 번호도 서버에서 (2026-12-03, v1.1.65) ----------
         // 업체 번호와 같은 문제 — 화면이 '내 목록의 가장 큰 번호 + 1' 로 만들어 두 사람이 같은 번호를 만들 수 있었음.
         // 서버 함수 next_doc_ids 가 내준 번호를 쓰고, 없을 때(로컬 모드 · 함수 없음 · 연결 끊김)만 예전 방식.
-        const docIdPools = { contracts: [], quotes: [] };
+        // v1.1.66 — 상담(CASE-) · 협업 요청(collab_) · 운영/영업 업무(W-2608- · S-2608-, AS 포함)도 같은 방식
+        const DOC_ID_KINDS = {
+            contracts:   { fmt: n => 'CTR-' + String(n).padStart(4, '0'),  list: () => contracts },
+            quotes:      { fmt: n => 'QT-' + String(n).padStart(4, '0'),   list: () => quotes },
+            cases:       { fmt: n => 'CASE-' + String(n).padStart(4, '0'), list: () => cases },
+            collab:      { fmt: n => 'collab_' + n,                        list: () => collabRequests },
+            works_ops:   { fmt: n => WORK_CENTERS.ops.seqPrefix + String(n).padStart(4, '0'),   list: () => WORK_CENTERS.ops.works || [] },
+            works_sales: { fmt: n => WORK_CENTERS.sales.seqPrefix + String(n).padStart(4, '0'), list: () => WORK_CENTERS.sales.works || [] },
+        };
+        const docIdPools = {};
+        Object.keys(DOC_ID_KINDS).forEach(k => { docIdPools[k] = []; });
         const docIdBusy = {};
-        function docIdFormat(kind, n) { return (kind === 'contracts' ? 'CTR-' : 'QT-') + String(n).padStart(4, '0'); }
+        function docIdFormat(kind, n) { return DOC_ID_KINDS[kind].fmt(n); }
         function docIdUsed(kind, n) {
-            const id = docIdFormat(kind, n);
-            try { return (kind === 'contracts' ? contracts : quotes).some(x => x && x.id === id); } catch (e) { return false; }
+            try { const id = docIdFormat(kind, n); return DOC_ID_KINDS[kind].list().some(x => x && x.id === id); } catch (e) { return false; }
         }
         function fillDocIdPool(kind, want) {
             want = want || 1;
@@ -40737,9 +40747,31 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             if (n) { if (quoteIdCounter <= n) quoteIdCounter = n + 1; return docIdFormat('quotes', n); }
             return docIdFormat('quotes', quoteIdCounter++);
         }
+        function newCaseId() {
+            syncCasesIdCounter();
+            const n = takeDocId('cases');
+            if (n) { if (caseIdCounter <= n) caseIdCounter = n + 1; return docIdFormat('cases', n); }
+            return docIdFormat('cases', caseIdCounter++);
+        }
+        function newCollabId() {
+            syncCollabRequestsIdCounter();
+            const n = takeDocId('collab');
+            if (n) { if (collabIdCounter <= n) collabIdCounter = n + 1; return docIdFormat('collab', n); }
+            return docIdFormat('collab', collabIdCounter++);
+        }
+        // 운영 · 영업업무센터 접수번호 (AS · 설치 · 배송 · 메뉴 · 유통 · 상담 접수 모두)
+        function newWorkId(key) {
+            const c = wcDef(key), kind = 'works_' + key;
+            if (DOC_ID_KINDS[kind]) {
+                const n = takeDocId(kind);
+                if (n) { if (c.seq <= n) c.seq = n + 1; return docIdFormat(kind, n); }
+            }
+            return c.seqPrefix + String(c.seq++).padStart(4, '0');
+        }
         // 같은 번호로 거절된 계약 · 견적 — 새 번호로 다시 저장 (열린 창도 새 번호로)
         window.addEventListener('kob-db-dup', async (e) => {
             const d = e.detail || {};
+            if (d.table === 'cases' || d.table === 'collab_requests' || d.table === 'works') { recoverDupRow(d); return; }
             if ((d.table !== 'contracts' && d.table !== 'quotes') || !d.mine) return;
             const isCtr = d.table === 'contracts';
             const what = isCtr ? '계약' : '견적';
@@ -40778,6 +40810,35 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             }
         });
 
+        // 상담 · 협업 요청 · 업무(AS 포함)가 같은 번호로 거절됨 — 새 번호로 다시 저장 (v1.1.66)
+        async function recoverDupRow(d) {
+            if (!d || !d.mine) return;
+            const what = d.table === 'cases' ? '상담' : d.table === 'collab_requests' ? '협업 요청' : '업무';
+            const name = d.mine.title || d.mine.storeName || d.mine.customerName || d.mine.description || what;
+            const kindOf = () => d.table === 'cases' ? 'cases' : d.table === 'collab_requests' ? 'collab'
+                : ('works_' + (d.mine.center || (String(d.id).startsWith(WORK_CENTERS.sales.seqPrefix) ? 'sales' : 'ops')));
+            const make = () => d.table === 'cases' ? newCaseId() : d.table === 'collab_requests' ? newCollabId() : newWorkId(kindOf().slice(6));
+            const field = d.table === 'cases' ? 'edit-case-id' : '';
+            const repoint = (from, to) => { const el = field && document.getElementById(field); if (el && el.value === from) el.value = to; };
+            try {
+                const kind = kindOf();
+                if (!DOC_ID_KINDS[kind]) throw new Error('번호 종류 없음');
+                if (!docIdPools[kind].length) await fillDocIdPool(kind, 1);
+                if (!docIdPools[kind].length) throw new Error('서버 번호 없음');
+                const newId = make();
+                repoint(d.id, newId);
+                const copy = JSON.parse(JSON.stringify(d.mine));
+                copy.id = newId;
+                if (d.table === 'cases') { cases.unshift(copy); saveCases(); if (typeof renderCases === 'function' && document.getElementById('cases-table-body')) renderCases(); }
+                else if (d.table === 'collab_requests') { collabRequests.push(copy); saveCollabRequests(); if (typeof renderCollabCenter === 'function') renderCollabCenter(); }
+                else { const c = WORK_CENTERS[kind.slice(6)]; c.works.unshift(copy); saveWorks(); }
+                if (typeof refreshWorkViews === 'function') refreshWorkViews();
+                showAppToast(`'${String(name).slice(0, 30)}' ${what}은(는) 다른 직원이 같은 번호(${d.id})로 먼저 등록해, 새 번호 ${newId} 로 다시 저장했습니다.`, 'orange');
+            } catch (err) {
+                console.error('[' + what + '] 같은 번호 — 다시 저장하지 못했습니다', d.id, d.mine, err);
+                showAppToast(`'${String(name).slice(0, 30)}' ${what}은(는) 다른 직원이 같은 번호로 먼저 등록해 저장되지 않았습니다. 새로고침한 뒤 다시 등록해 주세요.`, 'red');
+            }
+        }
         // 열린 업체 창의 번호 바꾸기 — from 번호를 들고 있는 창만 (from 이 '' 이면 비워 둔 창)
         function repointOpenCompanyWindows(from, to) {
             const open = id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); };
@@ -42360,7 +42421,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 alert('상담 내역이 수정되었습니다.');
             } else {
                 cases.unshift({
-                    id: 'CASE-' + String(caseIdCounter++).padStart(4, '0'),
+                    id: newCaseId(),
                     ...data
                 });
                 alert('신규 상담이 접수되었습니다.');
@@ -69429,7 +69490,7 @@ ${gwZipBtnHtml(r.items.filter(it => it.fileUrl).map(it => ({ name: `${it.name ||
             const link = linkIntakeCustomer(x);
             if (!link.id) { alert('접수에 가맹점명, 사업자등록번호가 없어 운영본부로 이관할 수 없습니다.'); return; }
             const work = {
-                id: c.seqPrefix + String(c.seq++).padStart(4, '0'),
+                id: newWorkId('ops'),
                 center: 'ops',
                 customerId: link.id, company: (link.cust && link.cust.name) || ex.shopName || x.partnerName || '',
                 contact: ex.shopPhone || x.byPhone || '',
