@@ -251,6 +251,55 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
         } finally { globalThis.fetch = origFetch; }
     }
 
+    console.log('\n[11] 받기 — 구글 조회는 동시에, 처리는 순서대로 (v1.1.69)');
+    {
+        const N = 14;
+        const calsPull = Array.from({ length: N }, (_, i) => ({ key: 'cal:' + i, google_calendar_id: 'g' + i }));
+        const savedOrder = [];
+        const tokens = { g3: 'old-token', g9: null };               // g3 = 표식이 낡음(410), g9 = 구글 오류(500)
+        const st = {
+            calendars: async () => calsPull,
+            syncState: async k => ({ sync_token: tokens[k] === undefined ? 'tok' : tokens[k] }),
+            saveSyncState: async r => { savedOrder.push(r.google_calendar_id + (r.last_error ? '!' : '')); },
+            account: async () => ({ refresh_token: 'r' })
+        };
+        let active = 0, maxActive = 0, tokenCalls = 0; const asked = [];
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = async (url, init) => {
+            url = String(url);
+            const json = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+            if (url.includes('/events')) {
+                const id = decodeURIComponent(url.split('/calendars/')[1].split('/events')[0]);
+                const hasToken = /syncToken=/.test(url);
+                active++; maxActive = Math.max(maxActive, active); asked.push(id + (hasToken ? '+' : '-'));
+                await new Promise(r => setTimeout(r, 30));
+                active--;
+                if (id === 'g9') return json(500, { error: { message: 'boom' } });
+                if (id === 'g3' && hasToken) return json(410, { error: { message: 'gone' } });
+                return json(200, { items: [], nextSyncToken: 'new-' + id });
+            }
+            tokenCalls++;
+            return json(200, { access_token: 'a', expires_in: 3600 });
+        };
+        G.forgetToken();                                            // 앞 시험에서 받아 둔 출입증을 비웁니다
+        try {
+            const t0 = Date.now();
+            const out = await G.syncPull({ GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' }, st, ctx);
+            const took = Date.now() - t0;
+            ok('동시에 6개를 넘지 않는다 (최대 ' + maxActive + ')', maxActive <= 6);
+            ok('실제로 동시에 나간다 (최대 ' + maxActive + ' ≥ 2)', maxActive >= 2);
+            ok('순서대로 했다면 14×30ms=420ms 이상 — 훨씬 짧아야 한다 (' + took + 'ms)', took < 300);
+            eq('출입증은 정확히 한 번만 받는다', tokenCalls, 1);
+            eq('모든 캘린더를 물었다', new Set(asked.map(x => x.slice(0, -1))).size, N);
+            ok('표식이 낡은(410) 캘린더는 표식 없이 다시 받는다', asked.includes('g3+') && asked.includes('g3-'));
+            eq('오류는 그 캘린더 한 곳만', out.errors.map(e => e.calendar).join(','), 'cal:9');
+            eq('캘린더별 시간 14개', out.calMs.length, N);
+            eq('처리(저장)는 캘린더 순서대로', savedOrder.map(x => x.replace('!', '')).join(','), calsPull.map(c => c.google_calendar_id).join(','));
+            ok('오류 캘린더는 오류로 기록, 나머지는 정상 기록', savedOrder.includes('g9!') && !savedOrder.includes('g0!'));
+            ok('조회에 걸린 전체 시간(fetchMs)을 남긴다', typeof out.fetchMs === 'number' && out.fetchMs > 0);
+        } finally { globalThis.fetch = origFetch; }
+    }
+
     console.log(`\n=========== 통과 ${pass} · 실패 ${fail} ===========`);
     process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

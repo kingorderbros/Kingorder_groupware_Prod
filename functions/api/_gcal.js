@@ -500,21 +500,45 @@ export async function syncPush(env, store, ctx) {
 // 구글 → 그룹웨어
 //   캘린더마다 "지난번 이후 바뀐 것만" 받아 옵니다.
 // ---------------------------------------------------------------------------
+const PULL_PARALLEL = 6;                 // 구글에 동시에 묻는 캘린더 수
 export async function syncPull(env, store, ctx) {
-    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [] };
+    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [], fetchMs: 0 };
     const cals = (await store.calendars() || []).filter(c => c.google_calendar_id);
 
-    for (const cal of cals) {
+    // 구글에 묻는 부분만 PULL_PARALLEL 개씩 동시에 합니다 (v1.1.69 — 캘린더 47개를 순서대로 물으면 23초 걸렸음).
+    // 그룹웨어에 쓰는 처리(아래 반복)는 예전처럼 캘린더 순서대로 한 개씩이라 결과는 같습니다.
+    const fetched = new Array(cals.length);
+    const tFetch = Date.now();
+    if (cals.length) {
+        try { await accessToken(env, store); } catch (e) { /* 아래 캘린더별 오류로 이어집니다 */ }   // 출입증을 한 번만 받아 두고 동시에 씁니다
+        let next = 0;
+        const worker = async () => {
+            while (next < cals.length) {
+                const i = next++;
+                const calId = cals[i].google_calendar_id, t = Date.now();
+                try {
+                    const st = await store.syncState(calId);
+                    let res;
+                    try { res = await listChanges(env, store, calId, st && st.sync_token); }
+                    catch (e) {
+                        if (e.status !== 410) throw e;
+                        res = await listChanges(env, store, calId, null);      // 표식이 낡으면 처음부터 다시
+                    }
+                    fetched[i] = { st, res, ms: Date.now() - t };
+                } catch (e) { fetched[i] = { err: e, ms: Date.now() - t }; }
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(PULL_PARALLEL, cals.length) }, worker));
+    }
+    out.fetchMs = Date.now() - tFetch;
+
+    for (let ci = 0; ci < cals.length; ci++) {
+        const cal = cals[ci], f = fetched[ci];
         const calId = cal.google_calendar_id;
         const tCal = Date.now();                      // 캘린더 하나에 걸린 시간 (속도 측정용, v1.1.68)
         try {
-            const st = await store.syncState(calId);
-            let res;
-            try { res = await listChanges(env, store, calId, st && st.sync_token); }
-            catch (e) {
-                if (e.status !== 410) throw e;
-                res = await listChanges(env, store, calId, null);      // 표식이 낡으면 처음부터 다시
-            }
+            if (f.err) throw f.err;
+            const st = f.st, res = f.res;
 
             for (const ev of res.items) {
                 // 반복 일정의 회차(singleEvents 로 펼쳐져 옴) — 우리가 보낸 반복이면 원래 일정을 덮지 않습니다 (2026-10-12).
@@ -566,7 +590,7 @@ export async function syncPull(env, store, ctx) {
             out.errors.push({ calendar: cal.key, error: e.message });
             await store.saveSyncState({ google_calendar_id: calId, last_error: e.message, last_sync_at: new Date().toISOString() }).catch(() => {});
         }
-        out.calMs.push([cal.key, Date.now() - tCal]);
+        out.calMs.push([cal.key, f.ms + (Date.now() - tCal)]);
     }
     return out;
 }
@@ -593,7 +617,7 @@ export async function syncBoth(env, opts) {
     const t2 = Date.now();
     const pull = await syncPull(env, store, ctx);
     const t3 = Date.now();
-    const ms = { total: t3 - t0, build: t1 - t0, push: t2 - t1, pull: t3 - t2, cals: (pull.calMs || []).length };
+    const ms = { total: t3 - t0, build: t1 - t0, push: t2 - t1, pull: t3 - t2, fetch: pull.fetchMs || 0, cals: (pull.calMs || []).length };
     await recordTiming(store, ms, pull.calMs, (opts && opts.source) || '');
     return { ok: true, push, pull, ms };
 }
