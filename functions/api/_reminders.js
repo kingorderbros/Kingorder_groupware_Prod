@@ -3,7 +3,7 @@
  *
  * worker.js 의 scheduled(1분마다)가 runScheduleReminders(env) 를 부릅니다. 그룹웨어를 닫아 두어도 옵니다.
  *
- *   · 알림 시각: 시간이 있는 일정은 시작 시각 기준(15분 · 30분 · 1일 · 3일 · 1주 전), '당일 오전'은 그날 08:30.
+ *   · 알림 시각: 시간이 있는 일정은 시작 시각 기준(일정 시간=시작 그때 · 15분 · 30분 · 1일 · 3일 · 1주 전), '당일 오전'은 그날 08:30.
  *     종일 일정은 그날 09:00 을 시작으로 봅니다. 모든 시각은 한국 시간(UTC+9, 서머타임 없음)입니다.
  *   · 받는 사람: 일정 담당자(salesperson) · 등록한 사람(createdBy 메일) · 참석자(거부한 사람 제외).
  *   · 반복 일정은 그 회차마다 알립니다 (화면 recurDates 와 같은 규칙).
@@ -21,6 +21,7 @@ const MAX_PUSH_PER_RUN = 20;                    // 한 번에 보낼 푸시 수 
 
 // 알림 종류 → { before: 시작 몇 분 전 } 또는 { atDay: 그날 몇 시 }
 export const REMINDER_RULES = {
+    attime:   { before: 0,           label: '일정 시간' },        // 시작 시각 그때 (2026-12-04)
     '15min':  { before: 15,          label: '15분 전' },
     '30min':  { before: 30,          label: '30분 전' },
     '1hour':  { before: 60,          label: '1시간 전' },
@@ -150,7 +151,7 @@ export function reminderNotification(item, toUser) {
         type: 'schedule-reminder',
         title: s(sch.title) || '일정',
         toUser, toDept: '', toTeam: '',
-        detail: `${item.rule.label} 알림 · ${when}`,
+        detail: item.rule.before === 0 ? `지금 시작합니다 · ${when}` : `${item.rule.label} 알림 · ${when}`,   // 일정 시간 알림 (2026-12-04)
         scheduleId: item.date === s(sch.date) ? s(sch.id) : `${s(sch.id)}~${item.date}`,
         date: kstDate(item.at),
         time: hm(item.at),

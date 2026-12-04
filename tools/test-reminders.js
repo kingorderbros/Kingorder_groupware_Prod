@@ -49,6 +49,22 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { fail++
         ok(R.dueReminders([early], at('2026-10-24', '07:30')).length === 1, '08:30 전에 시작하는 일정의 당일 오전 — 시작 30분 전에 보냄');
     }
 
+    console.log('\n[일정 시간] 시작 시각 그때 알림 (2026-12-04)');
+    {
+        const a = { id: 'at1', title: '거래처 미팅', date: '2026-10-24', startTime: '10:00', endTime: '11:00', reminder: 'attime', salesperson: '김영업' };
+        const t = R.reminderTimes(a, '2026-10-24');
+        ok(t && t.at === t.start, '알림 시각 = 시작 시각');
+        ok(R.dueReminders([a], at('2026-10-24', '09:59')).length === 0, '시작 1분 전 — 아직 안 보냄');
+        ok(R.dueReminders([a], at('2026-10-24', '10:00')).length === 1, '시작 시각 — 보냄');
+        ok(R.dueReminders([a], at('2026-10-24', '10:08')).length === 1, '서버가 8분 늦게 돌아도 따라잡음');
+        ok(R.dueReminders([a], at('2026-10-24', '10:11')).length === 0, '10분 넘게 지나면 보내지 않음');
+        const allDay = Object.assign({}, a, { allDay: true, startTime: '' });
+        ok(R.dueReminders([allDay], at('2026-10-24', '09:00')).length === 1, '종일 일정은 그날 09:00');
+        const n = R.reminderNotification(R.dueReminders([a], at('2026-10-24', '10:00'))[0], '김영업');
+        ok(n.detail.startsWith('지금 시작합니다') && n.detail.includes('10:00~11:00'), '문구: 지금 시작합니다 · 시간');
+        ok(n.id.includes('attime'), '알림 번호에 종류 포함 (15분 전 알림과 따로)');
+    }
+
     console.log('\n[받는 사람] 담당자 · 등록자 · 참석자(거부 제외) · 퇴사자 제외');
     {
         const users = [{ id: 'u1', name: '김영업', email: 'kim@k.co' }, { id: 'u2', name: '이등록', email: 'lee@k.co' },
