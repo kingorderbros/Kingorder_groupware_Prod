@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.72', calendar: '1.0.12', date: '2026-12-04' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.73', calendar: '1.0.13', date: '2026-12-04' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -14546,7 +14546,10 @@ const QUOTE_TEMPLATES = [
             } else if (sectionId === 'partner-center-it') {
                 renderPartnerCenterIt();
             } else if (sectionId === 'calendar-center') {
-                calendarGoToday();          // 이번 달 · 오늘이 있는 주를 가운데로 (2026-10-20)
+                // 실시간 다시 그리기(gwRerenderCurrent — 다른 직원이 구성원 · 공휴일 등 공용 자료를 저장했을 때)는 보던 달 · 스크롤 그대로 (2026-12-04 다니엘님
+                //   "일정 보기 스크롤이 뒤로 올라가" — 킹오더일정을 켜 둔 채 넘기다 오늘 위치로 끌려 올라가고, 그룹웨어는 보던 달이 이번 달로 돌아감)
+                if (window.__gwNavSilent) renderCalendar();
+                else calendarGoToday();          // 이번 달 · 오늘이 있는 주를 가운데로 (2026-10-20)
             } else if (sectionId === 'admin-center') {
                 renderAdminCenter();     // 활성 탭(사용자/권한)에 맞춰 렌더
             } else if (sectionId === 'settings') {
@@ -14659,7 +14662,7 @@ const QUOTE_TEMPLATES = [
             window.__gwNavSilent = true;
             try { navigate(id, document.getElementById('nav-' + id)); } catch (e) { console.warn('[실시간 반영] 다시 그리기 실패', e); }
             finally { window.__gwNavSilent = false; }
-            if (box) box.scrollTop = y;                                      // 보던 자리 그대로
+            if (box && box.scrollTop !== y) box.scrollTop = y;               // 보던 자리 그대로 — 같으면 쓰지 않음(아이폰은 넘기는 중에 쓰면 멈춤 · 2026-12-04)
         }
         function gwLiveFlush() {
             if (!gwLivePending.size || gwUserBusy()) return;
