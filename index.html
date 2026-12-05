@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.73', calendar: '1.0.13', date: '2026-12-04' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.74', calendar: '1.0.13', date: '2026-12-05' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -493,7 +493,7 @@
            top: -2rem — #main-scroll 위 여백(md:p-8 = 2rem)까지 덮어, 그 여백 사이로 목록이 비치지 않게
            높이가 600px 미만인 화면(휴대폰 가로 등)은 고정 영역이 화면을 다 덮어 목록이 안 보여 고정하지 않음 */
         @media (min-width: 768px) and (min-height: 600px) {
-            #collab-sticky-head { position: sticky; top: -2rem; z-index: 20; background: var(--gw-bg, #f9fafb); margin: -0.75rem -6px 0; padding: 0.75rem 6px 1rem; }   /* 좌우 6px — 아래로 지나가는 카드 그림자가 옆으로 비치지 않게 */
+            #collab-sticky-head { position: sticky; top: -2rem; z-index: 14;   /* 머리 줄(z-15, 알림함 · 접속 상태 창)보다 아래 — 20 이면 알림함이 카드 뒤로 숨음 (2026-12-05, 시험 e2e-noti-over-wc) */ background: var(--gw-bg, #f9fafb); margin: -0.75rem -6px 0; padding: 0.75rem 6px 1rem; }   /* 좌우 6px — 아래로 지나가는 카드 그림자가 옆으로 비치지 않게 */
             #collab-sticky-head > :last-child { margin-bottom: 0; }
             #sec-collab-center .collab-view { scroll-margin-top: var(--collab-head-h, 280px); }   /* 카드를 눌러 목록으로 이동할 때 고정 영역 밑에 가리지 않게 */
         }
@@ -504,7 +504,7 @@
            — 줄바꿈이 안 돼 카드 한 줄이 화면보다 넓어지면 휴대폰에서 화면 전체가 가로로 밀리고 오른쪽에 빈 공간이 생겼음(아이폰 실측 584px) */
         #sec-collab-center .collab-view { overflow-wrap: anywhere; min-width: 0; }
         @media (max-width: 767.98px) and (min-height: 600px) {
-            #collab-sticky-head.pin-filter { position: sticky; top: var(--collab-pin, 0px); z-index: 20; background: var(--gw-bg, #f9fafb); margin: 0 -6px; padding: 0 6px 0.75rem; }
+            #collab-sticky-head.pin-filter { position: sticky; top: var(--collab-pin, 0px); z-index: 14; background: var(--gw-bg, #f9fafb); margin: 0 -6px; padding: 0 6px 0.75rem; }
             #collab-sticky-head.pin-filter > :last-child { margin-bottom: 0; }
             #sec-collab-center .collab-view { scroll-margin-top: var(--collab-head-h, 200px); }
         }
