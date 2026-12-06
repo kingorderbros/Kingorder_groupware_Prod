@@ -335,7 +335,38 @@ export async function onRequest(context) {
             if (!r.ok) return json(200, { ok: false, ready: false, error: '속도 기록을 읽지 못했습니다 (SQL 20261127_jh_speed_log 실행 전이거나 조회 실패, ' + r.status + ')' });
             const sm = (await r.json()) || {};
             const slow = Number(sm.reports) > 0 && Number(sm.p90_ms) > LIMIT;
-            return json(200, Object.assign({ ok: !slow, ready: true, limit_ms: LIMIT }, sm));
+            // 킹오더일정 몫 (v1.1.75) — 일정 화면(?mode=calendar)이 남긴 기록만 따로 요약 + 구글 동기화 측정(하루 중 가장 오래 걸린 1회).
+            // 사람 번호 · 일정 내용은 내보내지 않고 숫자 · 조회 이름만. 읽지 못하면 calendar 는 null (그룹웨어 요약은 그대로).
+            let calendar = null;
+            try {
+                const hd = { apikey: key, Authorization: 'Bearer ' + key };
+                const since = new Date(Date.now() - minutes * 60000).toISOString();
+                const [lr, tr] = await Promise.all([
+                    fetch(base + '/rest/v1/gw_speed_log?select=user_id,data&at=gte.' + encodeURIComponent(since) + '&data->>mode=eq.calendar&limit=5000', { headers: hd }),
+                    fetch(base + '/rest/v1/gcal_state?select=sync_token,last_sync_at&google_calendar_id=eq.__timing_max', { headers: hd })
+                ]);
+                const rows = lr.ok ? ((await lr.json()) || []) : [];
+                const med = (a) => { a = a.filter(v => Number.isFinite(v)).sort((x, y) => x - y); return a.length ? Math.round(a[Math.floor((a.length - 1) / 2)]) : null; };
+                const pctl = (a, q) => { a = a.slice().sort((x, y) => x - y); return a.length ? Math.round(a[Math.min(a.length - 1, Math.floor(a.length * q))]) : null; };
+                const byQ = new Map();
+                rows.forEach(x => ((x.data && x.data.slow) || []).forEach(sl => { if (sl && sl.q && Number.isFinite(Number(sl.ms))) { if (!byQ.has(sl.q)) byQ.set(sl.q, []); byQ.get(sl.q).push(Number(sl.ms)); } }));
+                let sync = null;
+                if (tr.ok) {
+                    const t = ((await tr.json()) || [])[0];
+                    if (t && t.sync_token) { try { sync = Object.assign({}, JSON.parse(t.sync_token), { at: t.last_sync_at }); delete sync.slow; delete sync.src; } catch (e) { sync = null; } }
+                }
+                calendar = {
+                    reports: rows.length,
+                    users: new Set(rows.map(x => x.user_id)).size,
+                    requests: rows.reduce((n, x) => n + (Number(x.data && x.data.n) || 0), 0),
+                    p90_ms: med(rows.map(x => Number(x.data && x.data.p90))),
+                    boot_ms: med(rows.filter(x => x.data && x.data.boot_ms != null).map(x => Number(x.data.boot_ms))),
+                    mobile_reports: rows.filter(x => x.data && String(x.data.mobile) === '1').length,
+                    slowest: [...byQ].map(([q, a]) => ({ q, ms: pctl(a, 0.9), n: a.length })).sort((x, y) => y.ms - x.ms).slice(0, 5),
+                    sync
+                };
+            } catch (e) { calendar = null; }
+            return json(200, Object.assign({ ok: !slow, ready: true, limit_ms: LIMIT }, sm, { calendar }));
         } catch (e) { return json(200, { ok: false, ready: false, error: '속도 기록 조회 실패' }); }
     }
 

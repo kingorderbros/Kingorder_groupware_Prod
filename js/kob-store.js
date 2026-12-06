@@ -91,6 +91,7 @@
         let mobile = 0; try { mobile = window.matchMedia('(pointer: coarse)').matches ? 1 : 0; } catch (e) { /* 모르면 0 */ }
         const p = { v: ver, n: ms.length, p50: pct(0.5), p90: pct(0.9), max: ms[ms.length - 1], mobile,
             slow: [...worst].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([q, t]) => ({ q, ms: t })) };
+        if (VIEW_MODE === 'calendar') p.mode = 'calendar';   // 킹오더일정 화면에서 남긴 기록 표시 (v1.1.75) — /api/speed 가 일정 몫만 따로 요약
         if (speed.boot) { p.boot_ms = speed.boot; speed.boot = 0; if (speed.steps) { p.boot_steps = speed.steps; speed.steps = null; } }
         try { client.rpc('gw_speed_report', { p }).then(() => {}, () => {}); } catch (e) { /* 기록 실패는 화면에 영향 없음 */ }
     }
