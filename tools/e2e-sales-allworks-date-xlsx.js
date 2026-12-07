@@ -14,7 +14,7 @@ srv.listen(8895,async()=>{const br=await pp.launch({executablePath:'/Application
    const mk=(c,id,title,st,as,d,t)=>({id,center:c,type:'activity',title,status:st,priority:'normal',receivedAt:d,receivedTime:t||'',receiver:'대표',assignee:as,company:title.split(' ')[0],contact:'010-1111-2222'});
    S.works.push(mk('sales','S-1','강남치킨 견적','working','김영업','2026-12-05','10:00'),mk('sales','S-2','역삼분식 상담','received','','2026-11-20'),mk('sales','S-3','선릉카페 제안','done','이영업','2026-12-01','09:00'),mk('sales','S-4','날짜없음 상담','received','김영업',''));
    O.works.push(mk('ops','O-2','영업지원 설치','working','김영업','2026-12-03'));
-   inboundRecords=[{id:'IN-1',inDate:'2026-12-02',company:'홍대국밥',phone:'010-1234-5678',kob:{dept:'영업',owner:'김영업',extras:[],contactAt:'2026-12-02'}},
+   inboundRecords=[{id:'IN-1',inDate:'2026-12-02',inAt:'2026-12-02 11:29',company:'홍대국밥',phone:'010-1234-5678',kob:{dept:'영업',owner:'김영업',extras:[],contactAt:'2026-12-02'}},
                    {id:'IN-2',inDate:'2026.12.4',company:'점날짜국밥',phone:'010-5555-6666',kob:{dept:'영업',owner:'김영업',extras:[]}}];
    collabRequests.length=0;
    collabRequests.push({id:'collab_901',type:'collab',title:'영업 자료 요청',assignee:'박운영',assigneeUser:'',assigneeUsers:['이영업'],sourceDept:'ops',targetDept:'ops',status:'accepted',date:'2026-10-30',createdAt:'2026-10-30T05:00:00.000Z'},
@@ -51,9 +51,13 @@ srv.listen(8895,async()=>{const br=await pp.launch({executablePath:'/Application
  ok('엑셀 제목에 기간 · 담당자',x&&x.rows[0][0].includes('접수일 2026-12-01 ~ 2026-12-07')&&x.rows[0][0].includes('담당자 김영업'),x&&x.rows[0]);
  ok('엑셀 칸',x&&JSON.stringify(x.rows[1])===JSON.stringify(['처리여부','번호','접수일','업무유형','상호명','연락처','내용','상세','접수자','담당자','상태']),x&&x.rows[1]);
  const dates=x?x.rows.slice(2).map(r=>r[2]):[];
- ok('엑셀 접수일은 한국 시간 한 모양 · 최근순 (ISO → 2026-12-07 05:00, 2026.12.4 → 2026-12-04)',JSON.stringify(dates)===JSON.stringify(['2026-12-07 05:00','2026-12-05 10:00','2026-12-04','2026-12-03','2026-12-02']),dates);
+ ok('엑셀 접수일은 한국 시간 한 모양 · 최근순 (ISO → 2026-12-07 05:00, 2026.12.4 → 2026-12-04)',JSON.stringify(dates)===JSON.stringify(['2026-12-07 05:00','2026-12-05 10:00','2026-12-04','2026-12-03','2026-12-02 11:29']),dates);
  ok('그 밖의 일(인바운드 · 운영업무)도 담김',x&&x.rows.some(r=>r[3]==='인바운드')&&x.rows.some(r=>r[3]==='운영업무'),x&&x.rows.map(r=>r[3]));
  ok('파일 이름',x&&/^영업업무센터_전체업무이력_20261201-20261207_\d{8}\.xlsx$/.test(x.name),x&&x.name);
+ // 인바운드 접수일은 한 번만 (v1.1.78 — 예전엔 '2026-12-02 2026-12-02 11:29')
+ const inbCell=await pg.evaluate(()=>{const t=[...document.querySelectorAll('#wc-allworks-body-sales tbody tr')].find(t=>t.textContent.includes('홍대국밥'));return t?t.children[0].textContent.trim():null;});
+ ok('인바운드 접수일이 한 번만 · 시각 포함',inbCell==='2026-12-02 11:29',inbCell);
+ ok('엑셀 인바운드 접수일도 시각까지',x&&x.rows.some(r=>r[4]==='홍대국밥'&&r[2]==='2026-12-02 11:29'),x&&x.rows.map(r=>r[2]));
  // 빠른 선택 · 전체 기간
  await pg.evaluate(()=>{const s=[...document.querySelectorAll('#sec-sales-work-center select')].find(x=>[...x.options].some(o=>o.value==='김영업'));s.value='';s.dispatchEvent(new Event('change',{bubbles:true}));
    [...document.querySelectorAll('#sec-sales-work-center button')].find(b=>b.textContent.trim()==='전체 기간').click();});
