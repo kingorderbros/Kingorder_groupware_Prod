@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.75', calendar: '1.0.13', date: '2026-12-07' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.76', calendar: '1.0.13', date: '2026-12-07' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -14497,7 +14497,7 @@ const QUOTE_TEMPLATES = [
             if (wcNavKey && !window.__gwNavSilent && element && typeof wcState !== 'undefined' && wcState[wcNavKey]) {
                 const wantAll = element.id === WC_ALLWORKS_NAV[wcNavKey];
                 // 메뉴로 들어오면 거르기를 비움 — 현황 카드로 들어올 때만 고른 상태를 유지 (2026-11-11)
-                if (wantAll && !window.__wcKeepFilter && typeof wcAllWorksFilter !== 'undefined') { wcAllWorksFilter.status = ''; wcAllWorksFilter.type = ''; wcAllWorksFilter.owner = ''; }
+                if (wantAll && !window.__wcKeepFilter && typeof wcAllWorksFilter !== 'undefined') { wcAllWorksFilter.status = ''; wcAllWorksFilter.type = ''; wcAllWorksFilter.owner = ''; wcAllWorksFilter.from = ''; wcAllWorksFilter.to = ''; }
                 const isAll = wcType(wcNavKey, wcState[wcNavKey].activeType).panel === 'allworks';
                 if (wantAll && !isAll && canSeePage(wcTypePerm(wcNavKey, 'allworks'))) wcTabSwitch = 'allworks';
                 else if (!wantAll && isAll) {
@@ -19115,6 +19115,7 @@ const QUOTE_TEMPLATES = [
             wcAllWorksFilter.status = status || '';
             wcAllWorksFilter.type = type || '';
             wcAllWorksFilter.q = '';
+            wcAllWorksFilter.from = ''; wcAllWorksFilter.to = '';   // 현황 카드 숫자와 같게 기간 없이
             window.__wcKeepFilter = true;
             try { navigate('ops-work-center', document.getElementById('nav-ops-allworks')); } finally { window.__wcKeepFilter = false; }
             if (wcAllWorksOn('ops')) renderWcAllWorks('ops');
@@ -28480,7 +28481,7 @@ const QUOTE_TEMPLATES = [
         }
 
         // ---------- 전체 업무이력 창 (보완사항 2026-10-23) — 고객과 상관없이 운영업무센터에 등록된 업무 전부 ----------
-        let wcAllWorksFilter = { q: '', type: '', status: '', owner: '' };
+        let wcAllWorksFilter = { q: '', type: '', status: '', owner: '', from: '', to: '' };   // from · to: 접수일 기간 (운영, 2026-12-07)
 
         // ---------- 영업본부 전체 업무이력 — 영업본부 담당자에게 배정된 그룹웨어의 모든 일 (2026-11-20) ----------
         // 다니엘님 "영업본부 전체업무이력에는 그룹웨어에서 영업본부 담당자들에게 할당되어 진행되는 모든 내역을 볼 수 있게".
@@ -28545,6 +28546,17 @@ const QUOTE_TEMPLATES = [
                         <select onchange="wcAllWorksFilter.status=this.value; renderWcAllWorks(${jsArg(key)})" class="${sel}"><option value="">상태 전체</option>${opt('open', '미완료', f.status)}${Object.entries(def.statusNames || {}).map(([v, l]) => opt(v, l, f.status)).join('')}</select>
                         ${key === 'sales' ? `<select onchange="wcAllWorksFilter.owner=this.value; renderWcAllWorks('sales')" class="${sel}"><option value="">담당자 전체</option>${[...salesAllStaffNames()].sort((a, b) => a.localeCompare(b, 'ko')).map(n => opt(n, n, f.owner)).join('')}</select>` : ''}
                     </div>
+                    ${key === 'sales' ? '' : `<!-- 접수일 기간 검색 · 엑셀 다운로드 (운영본부, 2026-12-07) -->
+                    <div class="px-4 pt-2 flex flex-wrap gap-2 items-center text-sm">
+                        <span class="text-xs text-gray-500"><i class="far fa-calendar mr-1"></i>접수일</span>
+                        <input type="date" id="wc-allworks-from-${key}" value="${escapeHtml(f.from || '')}" onchange="wcAllWorksFilter.from=this.value; renderWcAllWorks(${jsArg(key)})" class="${sel}" aria-label="접수일 시작" />
+                        <span class="inline-flex items-center gap-2"><span class="text-gray-400">~</span>
+                        <input type="date" id="wc-allworks-to-${key}" value="${escapeHtml(f.to || '')}" onchange="wcAllWorksFilter.to=this.value; renderWcAllWorks(${jsArg(key)})" class="${sel}" aria-label="접수일 끝" /></span>
+                        <button type="button" onclick="wcAllWorksSetRange(${jsArg(key)}, 'today')" class="px-2 py-1.5 text-xs border border-gray-300 rounded bg-white hover:bg-gray-50">오늘</button>
+                        <button type="button" onclick="wcAllWorksSetRange(${jsArg(key)}, 'month')" class="px-2 py-1.5 text-xs border border-gray-300 rounded bg-white hover:bg-gray-50">이번 달</button>
+                        <button type="button" onclick="wcAllWorksSetRange(${jsArg(key)}, '')" class="px-2 py-1.5 text-xs border border-gray-300 rounded bg-white hover:bg-gray-50">전체 기간</button>
+                        <button type="button" id="wc-allworks-xlsx-${key}" onclick="downloadWcAllWorksXlsx(${jsArg(key)})" class="sm:ml-auto bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded text-sm whitespace-nowrap"><i class="fas fa-file-excel mr-1"></i>엑셀 다운로드</button>
+                    </div>`}
                     <div id="${wcAllWorksBodyId(key)}" class="p-4 overflow-auto"></div>`;
         }
         function renderWcAllWorks(key) {
@@ -28553,21 +28565,13 @@ const QUOTE_TEMPLATES = [
             if (key === 'sales') { renderSalesAllWorks(body); return; }
             const def = wcDef(key);
             const f = wcAllWorksFilter;
-            const q = String(f.q || '').trim().toLowerCase();
-            const qDigits = q.replace(/[\s-]/g, '');
             const isOpen = w => w.status !== 'done';
             const phoneOf = w => w.contact || (wcCustomer(key, w.customerId) || {}).phone || '';
-            // 처리가 끝나지 않은 건을 먼저, 그 안에서 최근 접수 순 — 건수가 많아도 미완료 건이 잘리지 않습니다 (보완사항 2026-11-06)
-            const all = def.works.slice().sort((a, b) => (isOpen(b) - isOpen(a))
-                || (`${b.receivedAt || ''} ${b.receivedTime || ''}`).localeCompare(`${a.receivedAt || ''} ${a.receivedTime || ''}`) || String(b.id).localeCompare(String(a.id)));
-            const list = all.filter(w => (!f.type || w.type === f.type)
-                && (!f.status || (f.status === 'open' ? isOpen(w) : w.status === f.status))
-                && (!q || `${w.id} ${w.company || ''} ${w.title || ''} ${w.memo || ''} ${w.receiver || ''} ${w.assignee || ''} ${phoneOf(w)}`.toLowerCase().includes(q)
-                       || (/^\d+$/.test(qDigits) && String(phoneOf(w)).replace(/\D/g, '').includes(qDigits))));
+            const { all, list } = wcAllWorksOpsList(key);
             const stCls = { received: 'bg-amber-100 text-amber-700', assigned: 'bg-sky-100 text-sky-700', working: 'bg-blue-100 text-blue-700', hold: 'bg-yellow-100 text-yellow-700', done: 'bg-green-100 text-green-700' };
             const shown = list.slice(0, 500);
             const th = t => `<th class="p-2 text-left font-medium">${t}</th>`;
-            body.innerHTML = `<p class="text-xs text-gray-500 mb-2">전체 ${all.length}건 · 조건 ${list.length}건 · 미완료 ${list.filter(isOpen).length}건${list.length > shown.length ? ` (앞 ${shown.length}건만 표시)` : ''}</p>
+            body.innerHTML = `<p class="text-xs text-gray-500 mb-2">전체 ${all.length}건 · 조건 ${list.length}건${f.from || f.to ? ` (접수일 ${escapeHtml(f.from || '처음')} ~ ${escapeHtml(f.to || '오늘까지')})` : ''}${f.from && f.to && f.from > f.to ? ' <span class="text-red-500">시작일이 끝일보다 늦습니다</span>' : ''} · 미완료 ${list.filter(isOpen).length}건${list.length > shown.length ? ` (앞 ${shown.length}건만 표시)` : ''}</p>
                 <table class="w-full text-sm min-w-[980px]">
                     <thead><tr class="bg-gray-50 text-xs text-gray-500 border-b">${['접수일', '연락처', '업무유형', '상호명', '내용', '접수자', '담당자', '상태'].map(th).join('')}<th class="p-2"></th></tr></thead>
                     <tbody>${shown.map(w => `<tr onclick="openWorkHistoryDetail(${jsArg(key)}, ${jsArg(w.id)})" class="group border-b border-gray-100 ${isOpen(w) ? 'bg-amber-50/50' : ''} hover:bg-green-50 cursor-pointer" title="눌러서 상세 보기">
@@ -28582,6 +28586,61 @@ const QUOTE_TEMPLATES = [
                     <td class="p-2 text-right whitespace-nowrap"><span class="text-xs text-gray-400 group-hover:text-green-700" title="상세 보기">상세 <i class="fas fa-chevron-right text-[10px]"></i></span></td>
                     </tr>`).join('') || '<tr><td colspan="9" class="p-8 text-center text-gray-400">조건에 맞는 업무가 없습니다.</td></tr>'}</tbody>
                 </table>`;
+        }
+
+        // ---------- 운영본부 전체 업무이력 — 기간 빠른 선택 · 엑셀 다운로드 (다니엘님 2026-12-07) ----------
+        // 운영 전체 업무이력 목록 — 화면 표와 엑셀 다운로드가 같은 조건(검색어 · 업무유형 · 상태 · 접수일 기간)으로 씁니다 (2026-12-07)
+        function wcAllWorksOpsList(key) {
+            const def = wcDef(key);
+            const f = wcAllWorksFilter;
+            const q = String(f.q || '').trim().toLowerCase();
+            const qDigits = q.replace(/[\s-]/g, '');
+            const isOpen = w => w.status !== 'done';
+            const phoneOf = w => w.contact || (wcCustomer(key, w.customerId) || {}).phone || '';
+            // 처리가 끝나지 않은 건을 먼저, 그 안에서 최근 접수 순 — 건수가 많아도 미완료 건이 잘리지 않습니다 (보완사항 2026-11-06)
+            const all = def.works.slice().sort((a, b) => (isOpen(b) - isOpen(a))
+                || (`${b.receivedAt || ''} ${b.receivedTime || ''}`).localeCompare(`${a.receivedAt || ''} ${a.receivedTime || ''}`) || String(b.id).localeCompare(String(a.id)));
+            const list = all.filter(w => (!f.type || w.type === f.type)
+                && (!f.status || (f.status === 'open' ? isOpen(w) : w.status === f.status))
+                && (!f.from || String(w.receivedAt || '') >= f.from)
+                && (!f.to || (w.receivedAt && String(w.receivedAt) <= f.to))
+                && (!q || `${w.id} ${w.company || ''} ${w.title || ''} ${w.memo || ''} ${w.receiver || ''} ${w.assignee || ''} ${phoneOf(w)}`.toLowerCase().includes(q)
+                       || (/^\d+$/.test(qDigits) && String(phoneOf(w)).replace(/\D/g, '').includes(qDigits))));
+            return { all, list };
+        }
+        function wcAllWorksSetRange(key, kind) {
+            const today = ymd(new Date());
+            wcAllWorksFilter.from = kind === 'today' ? today : kind === 'month' ? today.slice(0, 8) + '01' : '';
+            wcAllWorksFilter.to = kind ? today : '';
+            const a = document.getElementById('wc-allworks-from-' + key); if (a) a.value = wcAllWorksFilter.from;
+            const b = document.getElementById('wc-allworks-to-' + key); if (b) b.value = wcAllWorksFilter.to;
+            renderWcAllWorks(key);
+        }
+        // 화면에 보이는 조건(검색어 · 업무유형 · 상태 · 접수일 기간) 그대로, 업무이력 칸(WC_HISTORY_COLS_OPS)에 담당자를 더해 내려받습니다.
+        // 화면은 500건까지만 보여도 엑셀은 전부 · 순서는 운영업무센터 업무이력 엑셀과 같이 접수일 최근순
+        function downloadWcAllWorksXlsx(key) {
+            const list = wcAllWorksOpsList(key).list.slice().sort((a, b) =>
+                (`${b.receivedAt || ''} ${b.receivedTime || ''}`).localeCompare(`${a.receivedAt || ''} ${a.receivedTime || ''}`) || String(b.id).localeCompare(String(a.id)));
+            if (!list.length) { alert('조건에 맞는 업무가 없어 내려받을 내용이 없습니다.'); return; }
+            const base = WC_HISTORY_COLS_OPS;
+            const at = base.findIndex(c => c.label === '접수자') + 1;
+            const cols = [...base.slice(0, at), { label: '담당자', get: (k, w) => w.assignee }, ...base.slice(at)];
+            const def = wcDef(key);
+            const f = wcAllWorksFilter;
+            const today = ymd(new Date());
+            const cond = [
+                f.from || f.to ? `접수일 ${f.from || '처음'} ~ ${f.to || today}` : '전체 기간',
+                f.type ? wcType(key, f.type).name : '',
+                f.status ? (f.status === 'open' ? '미완료' : ((def.statusNames || {})[f.status] || f.status)) : '',
+                String(f.q || '').trim() ? `검색어 "${String(f.q).trim()}"` : ''
+            ].filter(Boolean).join(' · ');
+            const rows = [
+                [`${def.title} 전체 업무이력 (${cond} · ${list.length}건 · 완료 ${list.filter(w => w.status === 'done').length}건 · ${today} 내려받음)`],
+                cols.map(c => c.label),
+                ...list.map(w => cols.map(c => c.get(key, w) || ''))
+            ];
+            const range = f.from || f.to ? `_${(f.from || '처음').replace(/-/g, '')}-${(f.to || today).replace(/-/g, '')}` : '';
+            downloadBlobAs(buildXlsxBlob(rows, '전체업무이력'), `${def.title}_전체업무이력${range}_${today.replace(/-/g, '')}.xlsx`);
         }
 
         // 영업본부 전체 업무이력 표 — 영업업무센터 업무 + 영업본부 담당자에게 배정된 그 밖의 일 (2026-11-20)
