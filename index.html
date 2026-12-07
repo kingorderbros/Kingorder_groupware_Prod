@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.76', calendar: '1.0.13', date: '2026-12-07' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.77', calendar: '1.0.13', date: '2026-12-07' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -28546,7 +28546,7 @@ const QUOTE_TEMPLATES = [
                         <select onchange="wcAllWorksFilter.status=this.value; renderWcAllWorks(${jsArg(key)})" class="${sel}"><option value="">상태 전체</option>${opt('open', '미완료', f.status)}${Object.entries(def.statusNames || {}).map(([v, l]) => opt(v, l, f.status)).join('')}</select>
                         ${key === 'sales' ? `<select onchange="wcAllWorksFilter.owner=this.value; renderWcAllWorks('sales')" class="${sel}"><option value="">담당자 전체</option>${[...salesAllStaffNames()].sort((a, b) => a.localeCompare(b, 'ko')).map(n => opt(n, n, f.owner)).join('')}</select>` : ''}
                     </div>
-                    ${key === 'sales' ? '' : `<!-- 접수일 기간 검색 · 엑셀 다운로드 (운영본부, 2026-12-07) -->
+                    ${`<!-- 접수일 기간 검색 · 엑셀 다운로드 (운영본부 2026-12-07 · 영업본부도 같게 12-07) -->
                     <div class="px-4 pt-2 flex flex-wrap gap-2 items-center text-sm">
                         <span class="text-xs text-gray-500"><i class="far fa-calendar mr-1"></i>접수일</span>
                         <input type="date" id="wc-allworks-from-${key}" value="${escapeHtml(f.from || '')}" onchange="wcAllWorksFilter.from=this.value; renderWcAllWorks(${jsArg(key)})" class="${sel}" aria-label="접수일 시작" />
@@ -28619,6 +28619,7 @@ const QUOTE_TEMPLATES = [
         // 화면에 보이는 조건(검색어 · 업무유형 · 상태 · 접수일 기간) 그대로, 업무이력 칸(WC_HISTORY_COLS_OPS)에 담당자를 더해 내려받습니다.
         // 화면은 500건까지만 보여도 엑셀은 전부 · 순서는 운영업무센터 업무이력 엑셀과 같이 접수일 최근순
         function downloadWcAllWorksXlsx(key) {
+            if (key === 'sales') { downloadSalesAllWorksXlsx(); return; }
             const list = wcAllWorksOpsList(key).list.slice().sort((a, b) =>
                 (`${b.receivedAt || ''} ${b.receivedTime || ''}`).localeCompare(`${a.receivedAt || ''} ${a.receivedTime || ''}`) || String(b.id).localeCompare(String(a.id)));
             if (!list.length) { alert('조건에 맞는 업무가 없어 내려받을 내용이 없습니다.'); return; }
@@ -28643,8 +28644,47 @@ const QUOTE_TEMPLATES = [
             downloadBlobAs(buildXlsxBlob(rows, '전체업무이력'), `${def.title}_전체업무이력${range}_${today.replace(/-/g, '')}.xlsx`);
         }
 
-        // 영업본부 전체 업무이력 표 — 영업업무센터 업무 + 영업본부 담당자에게 배정된 그 밖의 일 (2026-11-20)
-        function renderSalesAllWorks(body) {
+        // 영업본부 전체 업무이력 엑셀 (다니엘님 2026-12-07 "영업본부 전체업무이력에도 똑같이") — 영업업무센터 업무와 그 밖의 일이 섞여 있어
+        // 화면 표의 칸에 번호 · 처리여부 · 상세를 더해 담습니다. 조건은 화면과 같고, 순서는 접수일 최근순
+        function downloadSalesAllWorksXlsx() {
+            const list = salesAllWorksList().list.map(r => Object.assign({ stamp: salesAllRowStamp(r.date) }, r))
+                .sort((a, b) => b.stamp.localeCompare(a.stamp) || b.id.localeCompare(a.id));
+            if (!list.length) { alert('조건에 맞는 업무가 없어 내려받을 내용이 없습니다.'); return; }
+            const def = wcDef('sales');
+            const f = wcAllWorksFilter;
+            const today = ymd(new Date());
+            const typeLabel = t => t.startsWith('k:') ? ((SALES_ALL_KINDS.find(([k]) => 'k:' + k === t) || [])[1] || t) : wcType('sales', t).name;
+            const cond = [
+                f.from || f.to ? `접수일 ${f.from || '처음'} ~ ${f.to || today}` : '전체 기간',
+                f.type ? typeLabel(f.type) : '',
+                f.status ? (f.status === 'open' ? '미완료' : ((def.statusNames || {})[f.status] || f.status)) : '',
+                f.owner ? `담당자 ${f.owner}` : '',
+                String(f.q || '').trim() ? `검색어 "${String(f.q).trim()}"` : ''
+            ].filter(Boolean).join(' · ');
+            const head = ['처리여부', '번호', '접수일', '업무유형', '상호명', '연락처', '내용', '상세', '접수자', '담당자', '상태'];
+            const rows = [
+                [`${def.title} 전체 업무이력 (${cond} · ${list.length}건 · 미완료 ${list.filter(r => r.open).length}건 · ${today} 내려받음)`],
+                head,
+                ...list.map(r => [r.open ? '미완료' : '완료', r.id, r.stamp || r.date, r.typeName, r.company, r.phone, r.text, r.tip && r.tip !== r.text ? r.tip : '', r.from, r.ownerText, r.stName].map(v => v == null ? '' : String(v)))
+            ];
+            const range = f.from || f.to ? `_${(f.from || '처음').replace(/-/g, '')}-${(f.to || today).replace(/-/g, '')}` : '';
+            downloadBlobAs(buildXlsxBlob(rows, '전체업무이력'), `${def.title}_전체업무이력${range}_${today.replace(/-/g, '')}.xlsx`);
+        }
+
+        // 영업 전체 업무이력 목록 — 화면 표와 엑셀 다운로드가 같은 조건(검색어 · 업무유형 · 상태 · 담당자 · 접수일 기간)으로 씁니다 (2026-12-07)
+        // 날짜가 '2026-12-07 10:00' · '2026.12.07' · ISO('…T05:00:00Z') · 숫자(초 · ms) 등 여러 모양이라
+        // 기간 비교 · 엑셀 정렬 · 엑셀 접수일 칸에는 한국 시간 'YYYY-MM-DD HH:MM'(시간 모르면 날짜만) 한 모양으로 맞춰 씁니다
+        function salesAllRowStamp(d) {
+            const t = String(d == null ? '' : d).trim();
+            const hm = x => `${ymd(x)} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`;
+            if (/^\d{10,13}$/.test(t)) { const x = new Date(+t < 1e12 ? +t * 1000 : +t); return isNaN(x) ? '' : hm(x); }
+            if (/^\d{4}-\d{2}-\d{2}T/.test(t)) { const x = new Date(t); return isNaN(x) ? t.slice(0, 10) : hm(x); }   // ISO 는 한국 시간으로
+            const m = t.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})\.?\s*(\d{1,2}:\d{2})?/);
+            if (!m) return '';
+            return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}${m[4] ? ' ' + m[4].padStart(5, '0') : ''}`;
+        }
+        function salesAllRowDay(d) { return salesAllRowStamp(d).slice(0, 10); }
+        function salesAllWorksList() {
             const key = 'sales';
             const def = wcDef(key);
             const f = wcAllWorksFilter;
@@ -28674,11 +28714,21 @@ const QUOTE_TEMPLATES = [
                 : f.status === 'done' ? r.done : r.stName === (def.statusNames || {})[f.status]);
             const list = all.filter(r => (!f.type || r.type === f.type) && statusOk(r)
                 && (!f.owner || r.owners.includes(f.owner))
+                && (!f.from || salesAllRowDay(r.date) >= f.from)
+                && (!f.to || (salesAllRowDay(r.date) && salesAllRowDay(r.date) <= f.to))
                 && (!q || `${r.id} ${r.company} ${r.text} ${r.tip} ${r.from} ${r.ownerText} ${r.phone} ${r.typeName}`.toLowerCase().includes(q)
                        || (/^\d+$/.test(qDigits) && String(r.phone).replace(/\D/g, '').includes(qDigits))));
+            return { all, list };
+        }
+
+        // 영업본부 전체 업무이력 표 — 영업업무센터 업무 + 영업본부 담당자에게 배정된 그 밖의 일 (2026-11-20)
+        function renderSalesAllWorks(body) {
+            const def = wcDef('sales');
+            const f = wcAllWorksFilter;
+            const { all, list } = salesAllWorksList();
             const shown = list.slice(0, 500);
             const th = t => `<th class="p-2 text-left font-medium">${t}</th>`;
-            body.innerHTML = `<p class="text-xs text-gray-500 mb-2">전체 ${all.length}건 · 조건 ${list.length}건 · 미완료 ${list.filter(r => r.open).length}건${list.length > shown.length ? ` (앞 ${shown.length}건만 표시)` : ''}</p>
+            body.innerHTML = `<p class="text-xs text-gray-500 mb-2">전체 ${all.length}건 · 조건 ${list.length}건${f.from || f.to ? ` (접수일 ${escapeHtml(f.from || '처음')} ~ ${escapeHtml(f.to || '오늘까지')})` : ''}${f.from && f.to && f.from > f.to ? ' <span class="text-red-500">시작일이 끝일보다 늦습니다</span>' : ''} · 미완료 ${list.filter(r => r.open).length}건${list.length > shown.length ? ` (앞 ${shown.length}건만 표시)` : ''}</p>
                 <table class="w-full text-sm min-w-[980px]">
                     <thead><tr class="bg-gray-50 text-xs text-gray-500 border-b">${['접수일', '연락처', '업무유형', '상호명', '내용', '접수자', '담당자', '상태'].map(th).join('')}<th class="p-2"></th></tr></thead>
                     <tbody>${shown.map(r => `<tr ${r.onclick ? `onclick="${r.onclick}"` : ''} class="group border-b border-gray-100 ${r.open ? 'bg-amber-50/50' : ''} hover:bg-green-50 ${r.onclick ? 'cursor-pointer' : ''}" title="눌러서 상세 보기">

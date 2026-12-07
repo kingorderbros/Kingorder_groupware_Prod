@@ -20,7 +20,7 @@ srv.listen(8891,async()=>{const br=await pp.launch({executablePath:'/Application
  const ui=await pg.evaluate(()=>({from:!!document.getElementById('wc-allworks-from-ops'),to:!!document.getElementById('wc-allworks-to-ops'),xl:!!document.getElementById('wc-allworks-xlsx-ops'),
    btnVisible:(()=>{const b=document.getElementById('wc-allworks-xlsx-ops');const r=b&&b.getBoundingClientRect();return !!(r&&r.width>0&&r.height>0);})(),salesFrom:wcAllWorksFrameHtml('sales').includes('wc-allworks-from-')}));
  ok('접수일 시작 · 끝 칸, 엑셀 단추 보임',ui.from&&ui.to&&ui.xl&&ui.btnVisible,ui);
- ok('영업본부 전체 업무이력에는 넣지 않음',!ui.salesFrom,ui);
+ ok('영업본부 전체 업무이력에도 같은 칸 (v1.1.77)',ui.salesFrom,ui);
  let r=await rows();ok('기간 없으면 5건 전부',r.length===5,r);
  // 날짜 칸에 직접 입력
  const setDate=async(id,v)=>pg.evaluate((id,v)=>{const el=document.getElementById(id);el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));},id,v);
