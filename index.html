@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.80', calendar: '1.0.13', date: '2026-12-09' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.81', calendar: '1.0.13', date: '2026-12-09' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -19927,7 +19927,7 @@ const QUOTE_TEMPLATES = [
 
         // 일정캘린더 화면을 보고 있는 동안 1분마다 구글과 맞춥니다.
         // 서버에도 1분짜리 예약 실행이 있지만, 그것이 안 돌더라도 화면이 열려 있으면 맞춰집니다.
-        // 여러 사람이 동시에 봐도 서버가 20초 안에 또 부르는 것은 건너뛰므로 구글을 들볶지 않습니다.
+        // 여러 사람이 동시에 봐도 서버가 55초 안에 맞춘 적이 있으면 건너뛰므로(v1.1.81, 예약 실행이 1분마다 맞춤) 구글을 들볶지 않습니다.
         if (typeof setInterval === 'function' && typeof document !== 'undefined') setInterval(() => {
             if (!window.kobAuth || kobAuth.mode !== 'supabase') return;
             if (document.visibilityState !== 'visible') return;                  // 다른 탭을 보고 있으면 쉬어 갑니다

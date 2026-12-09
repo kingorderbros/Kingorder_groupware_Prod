@@ -346,6 +346,61 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
         } finally { globalThis.fetch = origFetch; }
     }
 
+    console.log('\n[13] 받기 — 구글이 답하지 않는 캘린더는 시간 제한으로 끊고 한 번 다시 묻는다 (v1.1.81)');
+    {
+        // hang: 늘 답 없음 → 두 번 끊기고 오류로 남음 / once: 첫 번째만 답 없음 → 다시 물어 정상 / 나머지 바로 답
+        const calsPull = ['ok1', 'hang', 'once', 'ok2'].map(k => ({ key: 'cal:' + k, google_calendar_id: 'g-' + k }));
+        const calls = {}; const saved = {};
+        const st = {
+            calendars: async () => calsPull,
+            syncState: async () => ({ sync_token: 't1' }),
+            saveSyncState: async r => { saved[r.google_calendar_id.slice(2)] = r; },
+            linkByEvent: async () => null,
+            account: async () => ({ refresh_token: 'r' })
+        };
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = (url, init) => {
+            url = String(url);
+            const j = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+            if (!url.includes('/events')) return Promise.resolve(j(200, { access_token: 'a', expires_in: 3600 }));
+            const k = decodeURIComponent(url.split('/calendars/')[1].split('/events')[0]).slice(2);
+            calls[k] = (calls[k] || 0) + 1;
+            const hang = k === 'hang' || (k === 'once' && calls[k] === 1);
+            if (!hang) return Promise.resolve(j(200, { items: [], nextSyncToken: 't1' }));
+            return new Promise((_, rej) => { const sg = init && init.signal; if (sg) sg.addEventListener('abort', () => rej(new Error('aborted'))); });   // 끊기 전까지 답 없음
+        };
+        G.forgetToken(); G.setPullTimeoutForTest(150);
+        const t0 = Date.now();
+        try {
+            const out = await G.syncPull({ GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' }, st, ctx);
+            const took = Date.now() - t0;
+            eq('기본 시간 제한 5초', G.PULL_TIMEOUT_MS, 5000);
+            ok('답 없는 캘린더 때문에 끝없이 기다리지 않는다 (제한 0.15초 × 2번 안쪽)', took < 1500);
+            eq('답 없는 캘린더는 두 번 묻고 멈춤', calls.hang, 2);
+            eq('한 번만 늦은 캘린더는 다시 물어 받음', calls.once, 2);
+            eq('오류는 답 없는 캘린더 1개만', out.errors.length, 1);
+            ok('오류 내용에 응답 없음', out.errors[0] && out.errors[0].calendar === 'cal:hang' && /응답 없음/.test(out.errors[0].error));
+            ok('답 없는 캘린더는 표식을 바꾸지 않고 오류만 남김(다음에 다시 받음)', saved.hang && saved.hang.sync_token === undefined && /응답 없음/.test(saved.hang.last_error));
+            ok('나머지 캘린더는 정상(바뀐 것 없어 저장 건너뜀)', !('ok1' in saved) && !('ok2' in saved) && !('once' in saved));
+        } finally { globalThis.fetch = origFetch; G.setPullTimeoutForTest(0); }
+    }
+
+    console.log('\n[화면 맞추기 간격] 예약 실행이 1분마다 맞추므로 화면은 55초 안이면 건너뜀 (v1.1.81)');
+    {
+        const now = Date.parse('2026-12-09T10:00:00Z');
+        const at = sec => ({ last_sync_at: new Date(now - sec * 1000).toISOString() });
+        eq('간격 55초', G.BROWSER_SYNC_GAP_MS, 55000);
+        eq('10초 전에 맞췄으면 건너뜀', G.recentlySynced(at(10), G.BROWSER_SYNC_GAP_MS, now), true);
+        eq('30초 전(예전 20초 간격이면 다시 돌던 경우)도 건너뜀', G.recentlySynced(at(30), G.BROWSER_SYNC_GAP_MS, now), true);
+        eq('54초 전도 건너뜀', G.recentlySynced(at(54), G.BROWSER_SYNC_GAP_MS, now), true);
+        eq('56초 전이면(예약 실행이 멈춤) 화면이 맞춤', G.recentlySynced(at(56), G.BROWSER_SYNC_GAP_MS, now), false);
+        eq('기록이 없으면 맞춤', G.recentlySynced(null, G.BROWSER_SYNC_GAP_MS, now), false);
+        eq('관리자 [지금 맞추기](간격 0)는 늘 맞춤', G.recentlySynced(at(1), 0, now), false);
+        eq('시각이 깨졌으면 맞춤', G.recentlySynced({ last_sync_at: 'x' }, G.BROWSER_SYNC_GAP_MS, now), false);
+        const route = require('fs').readFileSync(require('path').join(__dirname, '../functions/api/[[route]].js'), 'utf8');
+        ok('화면 요청(/api/calendar/sync)이 이 간격을 씀 · force 는 0', /minGapMs: input\.force \? 0 : gcal\.BROWSER_SYNC_GAP_MS/.test(route));
+    }
+
     console.log(`\n=========== 통과 ${pass} · 실패 ${fail} ===========`);
     process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

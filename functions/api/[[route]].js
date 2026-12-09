@@ -1248,7 +1248,7 @@ export async function onRequest(context) {
                 const me = await authAdmin(env).whoami(request);
                 if (!me) return json(401, { ok: false, error: '로그인이 필요합니다.' });
                 const input = await body();
-                try { return json(200, Object.assign({ ok: true }, await gcal.syncBoth(env, { minGapMs: input.force ? 0 : 20000, source: input.force ? 'admin' : 'browser' }))); }
+                try { return json(200, Object.assign({ ok: true }, await gcal.syncBoth(env, { minGapMs: input.force ? 0 : gcal.BROWSER_SYNC_GAP_MS, source: input.force ? 'admin' : 'browser' }))); }
                 catch (e) {
                     if (e.code === 'not-connected') return json(409, { ok: false, error: '먼저 [구글 캘린더 연결]을 클릭해 주세요.' });
                     return json(500, { ok: false, error: e.message });

@@ -153,15 +153,26 @@ export function forgetToken() { tokenCache = { value: '', until: 0 }; }
 // ============================================================================
 // 구글 캘린더 API 부르기
 // ============================================================================
-export async function gapi(env, store, method, path, bodyObj) {
+// opts.timeoutMs — 구글이 이 시간 안에 답하지 않으면 끊습니다(e.timeout=true). 없으면 예전처럼 끝까지 기다립니다.
+export async function gapi(env, store, method, path, bodyObj, opts) {
     const token = await accessToken(env, store);
-    const res = await fetch(`${CAL_API}${path}`, {
-        method,
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: bodyObj === undefined ? undefined : JSON.stringify(bodyObj)
-    });
+    const tmo = opts && opts.timeoutMs;
+    const ac = tmo ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), tmo) : null;
+    let res, text;
+    try {
+        res = await fetch(`${CAL_API}${path}`, {
+            method,
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: bodyObj === undefined ? undefined : JSON.stringify(bodyObj),
+            signal: ac ? ac.signal : undefined
+        });
+        text = res.status === 204 ? '' : await res.text();
+    } catch (e) {
+        if (ac && ac.signal.aborted) { const t = new Error(`구글 캘린더 응답 없음 (${tmo / 1000}초)`); t.timeout = true; throw t; }
+        throw e;
+    } finally { if (timer) clearTimeout(timer); }
     if (res.status === 204) return null;
-    const text = await res.text();
     let data = null; try { data = text ? JSON.parse(text) : null; } catch (e) { data = { raw: text }; }
     if (!res.ok) {
         const e = new Error((data && data.error && (data.error.message || data.error.status)) || `구글 캘린더 ${method} ${path} → ${res.status}`);
@@ -202,6 +213,20 @@ export const deleteEvent = (env, store, calId, evId) =>
 export const getEvent = (env, store, calId, evId) =>
     gapi(env, store, 'GET', `/calendars/${enc(calId)}/events/${enc(evId)}`);
 
+// 일정 받기 시간 제한 (v1.1.81) — 12/9 운영에서 47개 중 개인 캘린더 1개가 한 번 19.1초 동안 답이 없어
+// 맞추기 전체가 20.9초 걸렸음(나머지는 각각 0.7초 이하, 바뀐 일정 0건). 평소 한 번에 0.5초 안팎이라 5초에 끊고 한 번만 다시 묻습니다.
+// 두 번 다 답이 없으면 이 캘린더는 이번에 건너뛰고(오류로 남김) 다음 맞추기(1분 뒤)에서 다시 받습니다 — 표식은 그대로라 빠지는 일정이 없습니다.
+export const PULL_TIMEOUT_MS = 5000;
+let pullTimeoutMs = PULL_TIMEOUT_MS;
+export function setPullTimeoutForTest(ms) { pullTimeoutMs = ms || PULL_TIMEOUT_MS; }   // 시험(tools/test-gcal.js)에서만 짧게
+async function gapiGetRetry(env, store, path) {
+    try { return await gapi(env, store, 'GET', path, undefined, { timeoutMs: pullTimeoutMs }); }
+    catch (e) {
+        if (!e.timeout) throw e;
+        return await gapi(env, store, 'GET', path, undefined, { timeoutMs: pullTimeoutMs });
+    }
+}
+
 // 바뀐 것만 받아오기. 표식(syncToken)이 없으면 오늘 기준 앞뒤로 훑습니다.
 export async function listChanges(env, store, calId, syncToken) {
     const q = new URLSearchParams({ maxResults: '250', showDeleted: 'true', singleEvents: 'true' });
@@ -213,7 +238,7 @@ export async function listChanges(env, store, calId, syncToken) {
     let page = '', items = [], next = null, guard = 0;
     do {
         if (page) q.set('pageToken', page); else q.delete('pageToken');
-        const r = await gapi(env, store, 'GET', `/calendars/${enc(calId)}/events?${q.toString()}`);
+        const r = await gapiGetRetry(env, store, `/calendars/${enc(calId)}/events?${q.toString()}`);
         items = items.concat(r.items || []);
         page = r.nextPageToken || '';
         next = r.nextSyncToken || next;
@@ -600,6 +625,18 @@ export async function syncPull(env, store, ctx) {
     return out;
 }
 
+// 화면(브라우저)이 부를 때 건너뛰는 간격 (v1.1.81) — 서버 예약 실행이 1분마다 맞추므로, 그 사이에 화면이 또 맞추지 않게 55초.
+// 예전 20초일 때는 일정 화면을 연 사람마다 1분마다 47개 캘린더를 다시 물어 예약 실행과 겹쳐 돌았음
+// (12/9 운영: 화면 요청 하루 40건 · 조회 90% 6.7초, 하루 최대 1회 20.9초 중 구글 조회 19.4초).
+// 예약 실행이 멈추면 55초 뒤부터는 화면이 대신 맞춥니다. 관리자 [지금 맞추기](force)는 기다리지 않습니다.
+export const BROWSER_SYNC_GAP_MS = 55000;
+// 마지막 맞추기 시작(__push 의 last_sync_at)이 gapMs 안이면 true
+export function recentlySynced(mark, gapMs, now = Date.now()) {
+    if (!gapMs || !mark || !mark.last_sync_at) return false;
+    const t = new Date(mark.last_sync_at).getTime();
+    return Number.isFinite(t) && now - t >= 0 && now - t < gapMs;
+}
+
 // 둘 다 — 보내고 나서 받아옵니다.
 // 부르는 곳이 셋입니다: 1분마다 도는 예약 실행 · 일정 화면을 보고 있는 브라우저 · 관리자의 [지금 맞추기].
 // 여럿이 동시에 불러도 구글을 들볶지 않도록, 방금 돌았으면 건너뜁니다(minGapMs).
@@ -611,9 +648,7 @@ export async function syncBoth(env, opts) {
     const gap = (opts && opts.minGapMs) || 0;
     if (gap) {
         const mark = await store.syncState('__push');
-        if (mark && mark.last_sync_at && Date.now() - new Date(mark.last_sync_at).getTime() < gap) {
-            return { ok: true, skipped: '방금 동기화되었습니다.' };
-        }
+        if (recentlySynced(mark, gap)) return { ok: true, skipped: '방금 동기화되었습니다.' };
     }
     const t0 = Date.now();
     const ctx = await buildContext(env, store);
