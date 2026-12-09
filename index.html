@@ -70,7 +70,7 @@
     <script src="config/app-config.js"></script>
     <!-- 화면 버전 (2026-11-16) — 배포할 때마다 올립니다. 개발 · 운영 화면 아래에 "그룹웨어 v1.1.0 · 운영" 처럼 보입니다.
          groupware = 그룹웨어 화면 · calendar = 킹오더일정(?mode=calendar) -->
-    <script>window.KOB_VERSION = { groupware: '1.1.81', calendar: '1.0.13', date: '2026-12-09' };</script>
+    <script>window.KOB_VERSION = { groupware: '1.1.82', calendar: '1.0.13', date: '2026-12-09' };</script>
     <script>
         (function () {
             // manifest 는 **여기서 만들어 답니다.** (2026-09-05 고침)
@@ -8081,6 +8081,13 @@
                     </div>
                 </div>
 
+                <!-- 현금거래업체 (2026-12-09 다니엘님) — 계약방식과 별개. 장비를 현금으로 산 적이 있는 업체 표시 · 업체관리 거르기 · 고객조회 표시용 -->
+                <div class="mb-3">
+                    <label class="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
+                        <input type="checkbox" id="customer-cash-trade" class="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
+                        <span><b>현금거래업체</b> <span class="text-[11px] text-gray-400">· 계약방식과 별개로, 현금으로 거래하는 업체입니다 (업체관리 거르기 · 고객조회에 표시)</span></span>
+                    </label>
+                </div>
                 <!-- 계약방식 — 여러 개를 함께 고를 수 있습니다.
                      CMS(렌탈) · CMS(관리비) 를 고르면 바로 아래에 그 금액 칸이 나타납니다. -->
                 <div class="mb-4">
@@ -8794,6 +8801,9 @@
                     <div>
                         <label class="block text-xs font-medium text-gray-600 mb-1">거래상태</label>
                         <select id="partner-status" class="w-full p-2 text-sm border border-gray-300 rounded bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"></select>
+                        <label class="mt-2 inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer select-none">
+                            <input type="checkbox" id="partner-cash-trade" class="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" /><b>현금거래업체</b>
+                        </label>
                     </div>
                     <!-- 프랜차이즈 계정은 **어느 본사인지**와 **금액을 어떻게 다루는지** 둘 다 필요합니다 (2026-09-15).
                          본사 이름은 거래처 관리 › 프랜차이즈 탭에서 끌어오되, 목록에 없으면 그냥 적을 수 있습니다. -->
@@ -28800,7 +28810,7 @@ const QUOTE_TEMPLATES = [
                 <div class="flex flex-wrap gap-2">
                     ${hits.map(c => `
                         <button type="button" onclick="selectWorkCenterCustomer(${jsArg(key)}, ${jsArg(c.id)})" class="text-left px-3 py-2 rounded border border-gray-200 ${wcDef(key).accent.pick} transition-colors">
-                            <span class="text-sm font-medium text-gray-800">${escapeHtml(c.name)}</span>
+                            <span class="text-sm font-medium text-gray-800">${escapeHtml(c.name)}${cashTradeChip(c)}</span>
                             <span class="block text-xs text-gray-500">${escapeHtml(c.bizNo)} · ${escapeHtml(c.ceo)}</span>
                         </button>`).join('')}
                 </div>`;
@@ -28938,7 +28948,7 @@ const QUOTE_TEMPLATES = [
             el.innerHTML = `
                 <div class="rounded ${wcDef(key).accent.panel} border">
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2">
-                        <span class="font-bold text-gray-800">${escapeHtml(c.name)}</span>
+                        <span class="font-bold text-gray-800">${escapeHtml(c.name)}${cashTradeChip(c, true)}</span>
                         <span class="px-2 py-0.5 text-xs font-semibold rounded-full ${typeChip}">${escapeHtml(c.partnerType)}${c.brand ? ' · ' + escapeHtml(c.brand) : ''}</span>
                         ${(() => { const s0 = (companyStatusList().find(x => x.id === c.status) || null);
                             return s0 ? `<span class="px-2 py-0.5 text-xs font-bold rounded-full ${s0.chip}" title="거래상태">${escapeHtml(s0.id)}</span>` : ''; })()}
@@ -41790,7 +41800,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             if (!customer) return;
             customer360CurrentId = customerId;
 
-            document.getElementById('c360-name').innerText = customer.name;
+            document.getElementById('c360-name').innerHTML = escapeHtml(customer.name) + cashTradeChip(customer, true);   // 현금거래업체 표시 (2026-12-09)
             document.getElementById('c360-info').innerText =
                 `분류: ${customer.type || '미분류'} | 등급: ${customer.grade || '일반'} | 담당자: ${customer.contactName || '-'} | 연락처: ${customer.phone || '-'}`;
             renderC360InstallChecks(customerId);   // 장비 설치 · 체크리스트 (2026-09-16)
@@ -42047,6 +42057,8 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 stEl.innerHTML = PARTNER_STATUS.map(o => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.id)}</option>`).join('');
                 stEl.value = (c && c.status) || '미거래';
             }
+            const cashEl = document.getElementById('customer-cash-trade');
+            if (cashEl) cashEl.checked = !!(c && c.cashTrade);
             onCustomerKindChange((c && c.parentId) || '');
         }
         // 유형이 바뀌면 상위업체 목록(본사 / 파트너사)을 다시 채우고, 가맹점이 아니면 가맹점용 필수칸을 풉니다
@@ -42221,6 +42233,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 kind: getCustField('customer-kind') || 'direct',
                 parentId: companyParentKind(getCustField('customer-kind')) ? getCustField('customer-parent') : '',
                 status: getCustField('customer-status') || '미거래',
+                cashTrade: !!(document.getElementById('customer-cash-trade') || {}).checked,   // 현금거래업체 (2026-12-09)
                 manager: getCustField('customer-manager'),
                 // CMS 구분 — 계약방식에서 고른 CMS 항목이 그대로 CMS 사용 여부입니다.
                 //   고르지 않은 쪽의 금액은 0 으로 넣습니다 (칸이 숨겨져 옛 값이 남아 있을 수 있어서).
@@ -49874,7 +49887,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
         // 줄을 누르면 — 가맹점 3종은 가맹점 상세(운영 · 결제 정보까지), 나머지는 업체 기본정보 창이 열립니다.
         // 거래 조건(계약서 · 거래 품목 · PG 수수료 …)은 지금처럼 영업본부 › 거래처 관리 › 파트너사 탭에서 다룹니다.
         // cols — 표 칸별 거르기 (2026-10-19): name · businessNo · contact · phone (글자 포함), parent · contract · ids (목록에서 고름)
-        let companyFilter = { q: '', kind: '', status: '', view: 'list', limit: 300, cols: {} };
+        let companyFilter = { q: '', kind: '', status: '', cash: '', view: 'list', limit: 300, cols: {} };
         const COMPANY_PAGE = 300;          // 한 번에 그리는 줄 수 — 엑셀로 수천 곳이 올라와도 화면이 굳지 않게
         function companyAccountCount(id) {
             try { return partnerAccounts.filter(a => a.partnerId === id).length; } catch (e) { return 0; }
@@ -49924,6 +49937,8 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             return customers.filter(c => {
                 if (f.kind && c.kind !== f.kind) return false;
                 if (f.status && c.status !== f.status) return false;
+                if (f.cash === 'yes' && !c.cashTrade) return false;          // 현금거래업체 거르기 (2026-12-09)
+                if (f.cash === 'no' && c.cashTrade) return false;
                 if (!companyColMatch(c, cols, map)) return false;
                 return companyMatches(c, q);
             }).sort((a, b) => companyNameOf(a).localeCompare(companyNameOf(b), 'ko'));
@@ -49933,7 +49948,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             if (field !== 'limit') companyFilter.limit = COMPANY_PAGE;
             renderCompanies();
         }
-        function resetCompanyFilter() { companyFilter = { q: '', kind: '', status: '', view: companyFilter.view, limit: COMPANY_PAGE, cols: {} }; renderCompanies(); }
+        function resetCompanyFilter() { companyFilter = { q: '', kind: '', status: '', cash: '', view: companyFilter.view, limit: COMPANY_PAGE, cols: {} }; renderCompanies(); }
         // 표 칸 거르기 (2026-10-19) — 글자 칸은 칠 때마다 표만 다시 그리고 커서를 그 칸에 돌려놓습니다
         function setCompanyCol(key, value, typing) {
             companyFilter.cols = Object.assign({}, companyFilter.cols || {}, { [key]: value || '' });
@@ -49945,7 +49960,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const again = document.querySelector(`[data-ccol="${key}"]`);
             if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (e) { /* 무시 */ } }
         }
-        function clearCompanyCols() { companyFilter.cols = {}; companyFilter.kind = ''; companyFilter.status = ''; companyFilter.limit = COMPANY_PAGE; renderCompanies(); }
+        function clearCompanyCols() { companyFilter.cols = {}; companyFilter.kind = ''; companyFilter.status = ''; companyFilter.cash = ''; companyFilter.limit = COMPANY_PAGE; renderCompanies(); }
         function companyColFilterRowHtml() {
             const f = companyFilter, cols = f.cols || {};
             const inp = 'w-full min-w-[80px] px-1.5 py-1 text-xs font-normal border border-gray-300 rounded bg-white focus:outline-none focus:ring-1 focus:ring-cyan-500';
@@ -49954,7 +49969,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const sel = (key, val, opts, onch) => `<select ${key ? `data-ccol="${key}"` : ''} onchange="${onch}" class="${inp}${on(val)}"><option value="">전체</option>${opts.map(([v, l]) => `<option value="${escapeHtml(v)}"${val === v ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('')}</select>`;
             // 상위업체 — 본사 · 파트너사 이름 (등록된 상위업체만)
             const parents = Array.from(new Set(customers.filter(c => c.kind === 'hq' || c.kind === 'partner').map(c => companyNameOf(c)).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
-            const anyOn = f.kind || f.status || Object.values(cols).some(Boolean);
+            const anyOn = f.kind || f.status || f.cash || Object.values(cols).some(Boolean);
             return `<tr class="bg-white border-b border-gray-200" onclick="event.stopPropagation()">
                 <th class="px-2 py-1.5">${sel('', f.kind, PARTNER_CUST_TYPES.map(o => [o.id, o.name]), "setCompanyFilter('kind', this.value)")}</th>
                 <th class="px-2 py-1.5">${text('name', '상호')}</th>
@@ -50017,6 +50032,8 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                         </div>
                         <div><label class="block text-xs font-medium text-gray-600 mb-1">거래상태</label>
                             <select onchange="setCompanyFilter('status', this.value)" class="${selCls}"><option value="">전체</option>${PARTNER_STATUS.map(o => `<option value="${o.id}"${f.status === o.id ? ' selected' : ''}>${escapeHtml(o.id)}</option>`).join('')}</select></div>
+                        <div><label class="block text-xs font-medium text-gray-600 mb-1">현금거래</label>
+                            <select id="company-cash-filter" onchange="setCompanyFilter('cash', this.value)" class="${selCls}${f.cash ? ' border-emerald-500 bg-emerald-50' : ''}"><option value="">전체</option><option value="yes"${f.cash === 'yes' ? ' selected' : ''}>현금거래업체 (${customers.filter(c => c.cashTrade).length})</option><option value="no"${f.cash === 'no' ? ' selected' : ''}>현금거래 아님</option></select></div>
                         <button type="button" onclick="resetCompanyFilter()" class="px-3 py-2 text-sm rounded bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors">초기화</button>
                         <div class="ml-auto inline-flex rounded border border-gray-300 overflow-hidden">${viewBtn('list', 'fa-list', '목록')}${viewBtn('tree', 'fa-sitemap', '소속 트리')}${canManagePartnerIds() ? viewBtn('ids', 'fa-key', '아이디') : ''}${canApproveSignups() ? viewBtn('signups', 'fa-user-check', '가입 승인' + (companySignupPending().length ? ` <span class="ml-0.5 px-1.5 rounded-full text-[10px] bg-red-500 text-white">${companySignupPending().length}</span>` : '')) : ''}</div>
                     </div>
@@ -50275,6 +50292,17 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             const stat = map[c.id] || { count: 0, value: 0, hasActive: false, hasExpired: false, hasPending: false };
             return `<span class="text-gray-700">${stat.count}건</span> ${getCustomerStatusBadge(stat)}`;
         }
+        // 현금거래업체 (2026-12-09 다니엘님 "현금거래 업체 표시 · 거르기") — 업체(customers)의 cashTrade.
+        // 업무센터 고객은 연결된 업체(linkCustomerId)의 값도 봅니다.
+        function isCashTrade(c) {
+            if (!c) return false;
+            if (c.cashTrade) return true;
+            if (c.linkCustomerId) { const co = customers.find(x => x.id === c.linkCustomerId); return !!(co && co.cashTrade); }
+            return false;
+        }
+        function cashTradeChip(c, big) {
+            return isCashTrade(c) ? `<span class="ml-1 px-1.5 py-0.5 rounded ${big ? 'text-xs' : 'text-[10px]'} font-semibold bg-emerald-100 text-emerald-800" title="현금거래업체"><i class="fas fa-money-bill-wave mr-0.5"></i>현금거래</span>` : '';
+        }
         function companyRowHtml(c, map, indent) {
             const id = escapeHtml(c.id);
             const n = companyAccountCount(c.id);
@@ -50283,7 +50311,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
             return `
                 <tr class="border-b border-gray-50 last:border-0 hover:bg-cyan-50/50 cursor-pointer" onclick="openCompanyModal(${jsArg(id)})">
                     <td class="px-3 py-2 whitespace-nowrap">${indent ? '<span class="text-gray-300 mr-1">└</span>' : ''}${partnerCustTypeChip(Object.assign({}, c, { franchiseName: '', parentPartnerName: '' }))}</td>
-                    <td class="px-3 py-2 whitespace-nowrap font-medium text-gray-800">${escapeHtml(companyNameOf(c))}${c.brand ? ` <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-100 text-violet-700" title="프랜차이즈 브랜드${c.brandFrom === 'franchise-price' ? ' (공급 단가표 › 프랜차이즈 장비단가에서 연결)' : ''}">${escapeHtml(c.brand)}</span>` : ''}${c.signupId ? ` <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-700" title="파트너센터 회원가입으로 등록 (${escapeHtml(c.signupId)})">회원가입</span>` : ''}</td>
+                    <td class="px-3 py-2 whitespace-nowrap font-medium text-gray-800">${escapeHtml(companyNameOf(c))}${cashTradeChip(c)}${c.brand ? ` <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-100 text-violet-700" title="프랜차이즈 브랜드${c.brandFrom === 'franchise-price' ? ' (공급 단가표 › 프랜차이즈 장비단가에서 연결)' : ''}">${escapeHtml(c.brand)}</span>` : ''}${c.signupId ? ` <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-700" title="파트너센터 회원가입으로 등록 (${escapeHtml(c.signupId)})">회원가입</span>` : ''}</td>
                     <td class="px-3 py-2 whitespace-nowrap text-gray-600">${parent ? escapeHtml(parent) : (companyParentKind(c.kind) ? '<span class="text-rose-500 text-xs">연결 안 됨</span>' : '<span class="text-gray-300">-</span>')}</td>
                     <td class="px-3 py-2 whitespace-nowrap text-gray-600">${escapeHtml(c.businessNo || '-')}</td>
                     <td class="px-3 py-2 whitespace-nowrap">${escapeHtml(c.contactName || '-')}</td>
@@ -50439,6 +50467,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 st.innerHTML = PARTNER_STATUS.map(o => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.id)}</option>`).join('');
                 st.value = (p && p.status) || '미거래';
             }
+            { const ce = document.getElementById('partner-cash-trade'); if (ce) ce.checked = !!(p && p.cashTrade); }   // 현금거래업체 (2026-12-09)
             // 업체 유형 — 기본값을 두면 아무 생각 없이 저장돼 단가가 새어 나갑니다. 비워 두고 반드시 고르게 합니다.
             const ct = document.getElementById('partner-cust-type');
             if (ct) {
@@ -50563,6 +50592,7 @@ await fetch('${escapeHtml(url)}', { method: 'POST', headers: { 'Content-Type': '
                 contactName: val('partner-contact'), phone: val('partner-phone'),
                 note: val('partner-note'),
                 status: val('partner-status') || '미거래',
+                cashTrade: !!(document.getElementById('partner-cash-trade') || {}).checked,   // 현금거래업체 (2026-12-09)
                 kind, parentId: parent ? parent.id : '',
                 franchiseHq: (kind === 'franchise' || kind === 'hq') ? franchiseHq : '',
             };
