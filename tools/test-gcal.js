@@ -209,7 +209,7 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
         eq('처음 1회는 남긴다 — 합계', first.total, 3000);
         eq('부른 곳', first.src, 'browser');
         eq('느린 캘린더는 5개만, 가장 느린 것부터', first.slow.map(x => x.k).join(','), 'cal:b,cal:d,cal:f,cal:a,cal:c');
-        eq('캘린더 이름(key) 외 일정 내용은 없다', Object.keys(first.slow[0]).sort().join(','), 'k,ms');
+        eq('캘린더 이름(key) · 시간(ms · db) 외 일정 내용은 없다', Object.keys(first.slow[0]).sort().join(','), 'db,k,ms');
         await G.recordTiming(st, { total: 1000, build: 1, push: 1, pull: 998, cals: 6 }, cals, 'cron');
         eq('더 빠른 회차는 덮어쓰지 않는다', JSON.parse(rows['__timing_max'].sync_token).total, 3000);
         await G.recordTiming(st, { total: 9000, build: 1, push: 1, pull: 8998, cals: 6 }, cals, 'cron');
@@ -385,20 +385,133 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
         } finally { globalThis.fetch = origFetch; G.setPullTimeoutForTest(0); }
     }
 
-    console.log('\n[화면 맞추기 간격] 예약 실행이 1분마다 맞추므로 화면은 55초 안이면 건너뜀 (v1.1.81)');
+    console.log('\n[화면 맞추기 간격] 예약 실행이 1분마다 맞추므로 화면은 120초 안이면 건너뜀 (v1.1.83, 예전 55초)');
     {
         const now = Date.parse('2026-12-09T10:00:00Z');
         const at = sec => ({ last_sync_at: new Date(now - sec * 1000).toISOString() });
-        eq('간격 55초', G.BROWSER_SYNC_GAP_MS, 55000);
+        eq('간격 120초', G.BROWSER_SYNC_GAP_MS, 120000);
         eq('10초 전에 맞췄으면 건너뜀', G.recentlySynced(at(10), G.BROWSER_SYNC_GAP_MS, now), true);
         eq('30초 전(예전 20초 간격이면 다시 돌던 경우)도 건너뜀', G.recentlySynced(at(30), G.BROWSER_SYNC_GAP_MS, now), true);
-        eq('54초 전도 건너뜀', G.recentlySynced(at(54), G.BROWSER_SYNC_GAP_MS, now), true);
-        eq('56초 전이면(예약 실행이 멈춤) 화면이 맞춤', G.recentlySynced(at(56), G.BROWSER_SYNC_GAP_MS, now), false);
+        eq('59초 전(예약 실행 직전 — 55초일 때 다시 돌던 경우)도 건너뜀', G.recentlySynced(at(59), G.BROWSER_SYNC_GAP_MS, now), true);
+        eq('119초 전도 건너뜀', G.recentlySynced(at(119), G.BROWSER_SYNC_GAP_MS, now), true);
+        eq('121초 전이면(예약 실행이 빠짐) 화면이 맞춤', G.recentlySynced(at(121), G.BROWSER_SYNC_GAP_MS, now), false);
         eq('기록이 없으면 맞춤', G.recentlySynced(null, G.BROWSER_SYNC_GAP_MS, now), false);
         eq('관리자 [지금 맞추기](간격 0)는 늘 맞춤', G.recentlySynced(at(1), 0, now), false);
         eq('시각이 깨졌으면 맞춤', G.recentlySynced({ last_sync_at: 'x' }, G.BROWSER_SYNC_GAP_MS, now), false);
         const route = require('fs').readFileSync(require('path').join(__dirname, '../functions/api/[[route]].js'), 'utf8');
         ok('화면 요청(/api/calendar/sync)이 이 간격을 씀 · force 는 0', /minGapMs: input\.force \? 0 : gcal\.BROWSER_SYNC_GAP_MS/.test(route));
+    }
+
+
+    console.log('\n[14] 맞추기 한 번 시간 상한 (v1.1.83) — 12/10 00:28 159.9초');
+    eq('새로 시작하지 않는 시각 20초', G.SYNC_SOFT_MS, 20000);
+    eq('모두 끊는 상한 30초', G.SYNC_HARD_MS, 30000);
+    eq('Supabase 읽기 제한 8초', G.DB_TIMEOUT_MS, 8000);
+    {
+        // 받기: 캘린더마다 구글이 60ms — 120ms 가 지나면 남은 캘린더는 묻지 않고 넘김, 넘긴 곳은 오류도 저장도 없음
+        const calsPull = Array.from({ length: 30 }, (_, i) => ({ key: 'cal:' + i, google_calendar_id: 'g' + i }));
+        const saved = [];
+        const st = { calendars: async () => calsPull, syncState: async () => ({ sync_token: 't1' }), saveSyncState: async r => { saved.push(r.google_calendar_id); },
+            linkByEvent: async () => null, account: async () => ({ refresh_token: 'r' }), deadline: Date.now() + 120 };
+        const asked = new Set();
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = async url => {
+            url = String(url);
+            const j = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+            if (!url.includes('/events')) return j(200, { access_token: 'a', expires_in: 3600 });
+            asked.add(url.split('/calendars/')[1].split('/events')[0]);
+            await new Promise(r => setTimeout(r, 60));
+            return j(200, { items: [{ id: 'x', status: 'cancelled' }], nextSyncToken: 't2' });
+        };
+        G.forgetToken();
+        try {
+            const t0 = Date.now();
+            const out = await G.syncPull({ GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' }, st, ctx);
+            const took = Date.now() - t0;
+            ok('시간이 다 되면 멈춘다 (' + took + 'ms, 30개 다 물으면 300ms 이상)', took < 260);
+            ok('일부만 물었다 (' + asked.size + '/30)', asked.size > 0 && asked.size < 30);
+            eq('넘긴 수 + 처리한 수 = 30', out.deferred + out.calMs.length, 30);
+            eq('넘긴 캘린더는 오류가 아니다', out.errors.length, 0);
+            ok('넘긴 캘린더는 표식을 저장하지 않는다(다음에 다시 받음)', saved.length === out.calMs.length && saved.length < 30);
+            ok('시간이 지나도 이미 받아 온 캘린더는 처리한다 (' + out.calMs.length + '곳)', out.calMs.length >= 6);
+            ok('캘린더별 시간에 상태 읽기 시간(db)을 함께 남긴다', out.calMs.every(x => x.length === 3 && typeof x[2] === 'number'));
+        } finally { globalThis.fetch = origFetch; }
+    }
+    {
+        // 보내기: 일정마다 구글 60ms — 시간이 다 되면 멈추고, 표식은 못 보낸 첫 일정 1ms 전까지만
+        const rows = Array.from({ length: 10 }, (_, i) => ({ id: 'p' + i, updated_at: new Date(Date.UTC(2026, 11, 10, 0, 0, i)).toISOString(), data: { title: 't' + i, date: '2026-12-10', calendar: 'company' } }));
+        let mark = null; const links = {};
+        const st = {
+            syncState: async () => ({ sync_token: '2026-12-09T00:00:00Z' }),
+            saveSyncState: async r => { mark = r; },
+            call: async (m, path) => path.startsWith('schedules?select=id,data') ? rows : [],
+            link: async id => links[id] || null,
+            saveLink: async r => { links[r.kob_id] = r; },
+            account: async () => ({ refresh_token: 'r' }),
+            deadline: Date.now() + 100
+        };
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = async url => {
+            url = String(url);
+            const j = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+            if (!url.includes('/events')) return j(200, { access_token: 'a', expires_in: 3600 });
+            await new Promise(r => setTimeout(r, 60));
+            return j(200, { id: 'ev' + Math.random(), updated: 'u' });
+        };
+        G.forgetToken();
+        try {
+            const out = await G.syncPush({ GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' }, st, ctx);
+            const sent = out.created + out.sent;
+            ok('일부만 보내고 멈춘다 (' + sent + '/10)', sent > 0 && sent < 10);
+            eq('넘긴 수', out.deferred, 10 - sent);
+            eq('표식은 못 보낸 첫 일정 1ms 전', mark && mark.sync_token, new Date(Date.parse(rows[sent].updated_at) - 1).toISOString());
+            ok('화면 간격용 시각(last_sync_at)은 시작 시각', mark && mark.last_sync_at !== mark.sync_token);
+        } finally { globalThis.fetch = origFetch; }
+    }
+    {
+        // 보내기: 300개를 꽉 채워 받으면 표식은 마지막 일정까지만(예전엔 시작 시각으로 넘겨 301번째부터 빠졌음)
+        const rows = Array.from({ length: 300 }, (_, i) => ({ id: 'q' + i, updated_at: new Date(Date.UTC(2026, 11, 10, 0, 0, 0, i)).toISOString(), data: { title: 'x', date: '2026-12-10', calendar: 'company', offState: 'deleted' } }));
+        let mark = null;
+        const st = { syncState: async () => null, saveSyncState: async r => { mark = r; }, call: async (m, path) => path.startsWith('schedules?select=id,data') ? rows : [], link: async () => null, account: async () => ({ refresh_token: 'r' }) };
+        const out = await G.syncPush({}, st, ctx);
+        eq('300개 모두 처리', out.skipped, 300);
+        eq('표식은 마지막 일정 시각', mark && mark.sync_token, rows[299].updated_at);
+    }
+    {
+        // 전체: Supabase 상태 읽기가 답하지 않아도(12/10 의심 원인) 상한에서 끊고 정상 반환, 기록은 남긴다
+        G.setSyncTimesForTest(150, 300); G.setPullTimeoutForTest(100);
+        const env = { SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_ROLE_KEY: 'k', GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' };
+        const writes = [];
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = (url, init) => {
+            url = String(url); init = init || {};
+            const j = (status, body) => Promise.resolve({ ok: status < 400, status, json: async () => body, text: async () => body === null ? '' : JSON.stringify(body) });
+            if (url.startsWith('https://db.test/rest/v1/')) {
+                const path = url.slice('https://db.test/rest/v1/'.length);
+                if (init.method !== 'GET') { writes.push(path.split('?')[0] + ':' + (init.body || '')); return j(201, null); }
+                if (path.startsWith('gcal_account')) return j(200, [{ id: 'main', refresh_token: 'r' }]);
+                if (path.startsWith('app_store')) return j(200, [{ value: USERS }]);
+                if (path.startsWith('gcal_calendars')) return j(200, CALS);
+                if (path.startsWith('schedules')) return j(200, []);
+                if (path.startsWith('gcal_links')) return j(200, []);
+                if (path.includes('google_calendar_id=eq.__')) return j(200, []);
+                if (path.startsWith('gcal_state')) return new Promise((_, rej) => { if (init.signal) init.signal.addEventListener('abort', () => rej(new Error('aborted'))); });   // 답 없음
+                return j(200, []);
+            }
+            if (url.includes('oauth2') || url.includes('/token')) return j(200, { access_token: 'a', expires_in: 3600 });
+            return j(200, { items: [], nextSyncToken: 't' });
+        };
+        G.forgetToken();
+        try {
+            const t0 = Date.now();
+            const r = await G.syncBoth(env, { source: 'cron' });
+            const took = Date.now() - t0;
+            ok('상한(0.3초)에서 끝난다 (' + took + 'ms)', took < 800);
+            eq('오류로 던지지 않고 정상 반환', r.ok, true);
+            ok('상한에 닿았다고 알려 준다', r.ms.capped === 1 || r.ms.deferred > 0);
+            ok('속도 기록(__timing_max)은 남긴다', writes.some(w => w.startsWith('gcal_state:') && w.includes('__timing_max')));
+            ok('답 없는 캘린더를 오류로 저장하지 않는다', !writes.some(w => w.includes('last_error') && w.includes('g-company') && w.includes('응답')));
+        } finally { globalThis.fetch = origFetch; G.setSyncTimesForTest(0, 0); G.setPullTimeoutForTest(0); }
     }
 
     console.log(`\n=========== 통과 ${pass} · 실패 ${fail} ===========`);

@@ -23,30 +23,58 @@ const OAUTH_TOKEN = 'https://oauth2.googleapis.com/token';
 const CAL_API = 'https://www.googleapis.com/calendar/v3';
 
 const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
+// 끊긴 이유를 알려 주는 오류 — 한 번 요청 제한(timeout) 또는 맞추기 전체 상한(capped)
+function abortError(ls, what, ms) {
+    if (ls.ac.timedOut) { const t = new Error(`${what} 응답 없음 (${ms / 1000}초)`); t.timeout = true; return t; }
+    const c = new Error(`맞추기 시간 상한(${SYNC_HARD_MS / 1000}초)으로 멈춤 — 다음 맞추기에서 이어서 합니다`); c.capped = true; return c;
+}
 
 // ============================================================================
 // 표 다루기 — Supabase REST
 // ============================================================================
-export function gcalStore(env) {
+// 시간 제한 붙인 신호 (v1.1.83) — 한 번 요청의 제한(ms)과, 맞추기 한 번 전체를 멈추는 신호(run)를 함께 겁니다.
+// 둘 중 먼저 오는 쪽에서 끊습니다. done() 으로 타이머를 정리합니다.
+export function linkedSignal(ms, run) {
+    const ac = new AbortController();
+    const timer = ms ? setTimeout(() => { ac.timedOut = true; ac.abort(); }, ms) : null;
+    const onRun = () => ac.abort();
+    if (run) { if (run.aborted) ac.abort(); else run.addEventListener('abort', onRun); }
+    return { signal: ac.signal, ac, done: () => { if (timer) clearTimeout(timer); if (run) run.removeEventListener('abort', onRun); } };
+}
+// Supabase 한 번 요청 제한 (v1.1.83) — 12/10 00:28 맞추기 159초 때 구글 조회(5초 제한)는 한 번도 끊기지 않았는데
+// 캘린더마다 20~47초가 걸렸음. 제한이 없던 Supabase 상태 읽기 · 출입증 받기에서 기다린 것으로 보고 여기에도 제한을 둡니다.
+export const DB_TIMEOUT_MS = 8000;
+const DB_WRITE_TIMEOUT_MS = 15000;
+
+export function gcalStore(env, opts) {
+    const run = (opts && opts.signal) || null;
     const base = str(env.SUPABASE_URL).replace(/\/+$/, '');
     const key = str(env.SUPABASE_SERVICE_ROLE_KEY);
     if (!base || !key) throw new Error('SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY 환경변수가 없습니다.');
     const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
 
     const call = async (method, path, bodyObj, extra) => {
-        const res = await fetch(`${base}/rest/v1/${path}`, {
-            method, headers: Object.assign({}, headers, extra || {}),
-            body: bodyObj === undefined ? undefined : JSON.stringify(bodyObj)
-        });
-        if (!res.ok) throw new Error(`Supabase ${method} ${path} → ${res.status} ${await res.text()}`);
-        const text = await res.text();
+        const ls = linkedSignal(method === 'GET' ? DB_TIMEOUT_MS : DB_WRITE_TIMEOUT_MS, run);
+        let res, text;
+        try {
+            res = await fetch(`${base}/rest/v1/${path}`, {
+                method, headers: Object.assign({}, headers, extra || {}),
+                body: bodyObj === undefined ? undefined : JSON.stringify(bodyObj),
+                signal: ls.signal
+            });
+            text = await res.text();
+        } catch (e) {
+            if (ls.signal.aborted) throw abortError(ls, `Supabase ${method} ${path.split('?')[0]}`, method === 'GET' ? DB_TIMEOUT_MS : DB_WRITE_TIMEOUT_MS);
+            throw e;
+        } finally { ls.done(); }
+        if (!res.ok) throw new Error(`Supabase ${method} ${path} → ${res.status} ${text}`);
         return text ? JSON.parse(text) : null;
     };
     const one = async (path) => { const r = await call('GET', path); return r && r[0] ? r[0] : null; };
     const put = (table, row) => call('POST', table, [row], { Prefer: 'resolution=merge-duplicates,return=minimal' });
 
     return {
-        call, one, put,
+        call, one, put, signal: run,
 
         // ---- 연결 증서 (한 줄) ----
         account: () => one('gcal_account?select=*&id=eq.main'),
@@ -120,15 +148,24 @@ export function oauthUrl(env, redirectUri, state) {
     return `${OAUTH_AUTH}?${q.toString()}`;
 }
 
-async function tokenCall(env, params) {
+const TOKEN_TIMEOUT_MS = 10000;      // 출입증 받기 제한 (v1.1.83)
+async function tokenCall(env, params, run) {
     const id = str(env.GOOGLE_CLIENT_ID), secret = str(env.GOOGLE_CLIENT_SECRET);
     if (!id || !secret) throw new Error('GOOGLE_CLIENT_ID · GOOGLE_CLIENT_SECRET 환경변수가 없습니다.');
-    const res = await fetch(OAUTH_TOKEN, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(Object.assign({ client_id: id, client_secret: secret }, params)).toString()
-    });
-    const data = await res.json().catch(() => ({}));
+    const ls = linkedSignal(TOKEN_TIMEOUT_MS, run);
+    let res, data;
+    try {
+        res = await fetch(OAUTH_TOKEN, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams(Object.assign({ client_id: id, client_secret: secret }, params)).toString(),
+            signal: ls.signal
+        });
+        data = await res.json().catch(() => ({}));
+    } catch (e) {
+        if (ls.signal.aborted) throw abortError(ls, '구글 인증', TOKEN_TIMEOUT_MS);
+        throw e;
+    } finally { ls.done(); }
     if (!res.ok) throw new Error(`구글 인증 실패 (${res.status}) ${data.error_description || data.error || ''}`);
     return data;
 }
@@ -144,7 +181,7 @@ export async function accessToken(env, store) {
     if (tokenCache.value && Date.now() < tokenCache.until) return tokenCache.value;
     const acc = await store.account();
     if (!acc || !acc.refresh_token) { const e = new Error('구글 계정이 연결되지 않았습니다.'); e.code = 'not-connected'; throw e; }
-    const data = await tokenCall(env, { grant_type: 'refresh_token', refresh_token: acc.refresh_token });
+    const data = await tokenCall(env, { grant_type: 'refresh_token', refresh_token: acc.refresh_token }, store && store.signal);
     tokenCache = { value: data.access_token, until: Date.now() + Math.max(60, (data.expires_in || 3600) - 120) * 1000 };
     return tokenCache.value;
 }
@@ -153,25 +190,26 @@ export function forgetToken() { tokenCache = { value: '', until: 0 }; }
 // ============================================================================
 // 구글 캘린더 API 부르기
 // ============================================================================
-// opts.timeoutMs — 구글이 이 시간 안에 답하지 않으면 끊습니다(e.timeout=true). 없으면 예전처럼 끝까지 기다립니다.
+// opts.timeoutMs — 구글이 이 시간 안에 답하지 않으면 끊습니다(e.timeout=true).
+// 없으면 읽기 10초 · 쓰기 15초 (v1.1.83, 예전에는 끝까지 기다렸음). 맞추기 전체 상한(store.signal)에 닿아도 끊습니다(e.capped=true).
+const GAPI_GET_TIMEOUT_MS = 10000, GAPI_WRITE_TIMEOUT_MS = 15000;
 export async function gapi(env, store, method, path, bodyObj, opts) {
     const token = await accessToken(env, store);
-    const tmo = opts && opts.timeoutMs;
-    const ac = tmo ? new AbortController() : null;
-    const timer = ac ? setTimeout(() => ac.abort(), tmo) : null;
+    const tmo = (opts && opts.timeoutMs) || (method === 'GET' ? GAPI_GET_TIMEOUT_MS : GAPI_WRITE_TIMEOUT_MS);
+    const ls = linkedSignal(tmo, store && store.signal);
     let res, text;
     try {
         res = await fetch(`${CAL_API}${path}`, {
             method,
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: bodyObj === undefined ? undefined : JSON.stringify(bodyObj),
-            signal: ac ? ac.signal : undefined
+            signal: ls.signal
         });
         text = res.status === 204 ? '' : await res.text();
     } catch (e) {
-        if (ac && ac.signal.aborted) { const t = new Error(`구글 캘린더 응답 없음 (${tmo / 1000}초)`); t.timeout = true; throw t; }
+        if (ls.signal.aborted) throw abortError(ls, '구글 캘린더', tmo);
         throw e;
-    } finally { if (timer) clearTimeout(timer); }
+    } finally { ls.done(); }
     if (res.status === 204) return null;
     let data = null; try { data = text ? JSON.parse(text) : null; } catch (e) { data = { raw: text }; }
     if (!res.ok) {
@@ -184,6 +222,17 @@ export async function gapi(env, store, method, path, bodyObj, opts) {
 }
 
 const enc = encodeURIComponent;
+
+// 맞추기 한 번 시간 (v1.1.83) — 12/10 00:28 예약 실행 한 번이 159.9초(받기 157.7초) 걸렸음.
+//   SYNC_SOFT_MS 가 지나면 새 일정 보내기 · 새 캘린더 묻기를 시작하지 않고 남은 것은 다음 맞추기(1분 뒤)로 넘깁니다(표식을 그대로 두어 빠지는 일정 없음).
+//   SYNC_HARD_MS 가 되면 아직 끝나지 않은 요청도 모두 끊습니다. 그래서 한 번 실행은 아무리 늦어도 30초 안에 끝납니다.
+//   예약 실행이 1분마다라 앞 실행이 다음 실행과 겹치지 않습니다(예전엔 159초 동안 다음 예약 실행 2번이 겹쳐 돌았음).
+export const SYNC_SOFT_MS = 20000;
+export const SYNC_HARD_MS = 30000;
+let syncTimes = { soft: SYNC_SOFT_MS, hard: SYNC_HARD_MS };
+export function setSyncTimesForTest(soft, hard) { syncTimes = { soft: soft || SYNC_SOFT_MS, hard: hard || SYNC_HARD_MS }; }
+const pastSoft = store => !!(store && store.deadline && Date.now() > store.deadline);
+function deferredError() { const e = new Error('맞추기 시간이 다 되어 다음 맞추기로 넘김'); e.deferred = true; return e; }
 
 // 캘린더 만들기
 export const createCalendar = (env, store, summary, description) =>
@@ -222,13 +271,14 @@ export function setPullTimeoutForTest(ms) { pullTimeoutMs = ms || PULL_TIMEOUT_M
 async function gapiGetRetry(env, store, path) {
     try { return await gapi(env, store, 'GET', path, undefined, { timeoutMs: pullTimeoutMs }); }
     catch (e) {
-        if (!e.timeout) throw e;
+        if (!e.timeout || pastSoft(store)) throw e;              // 상한으로 끊겼거나 시간이 다 됐으면 다시 묻지 않습니다
         return await gapi(env, store, 'GET', path, undefined, { timeoutMs: pullTimeoutMs });
     }
 }
 
 // 바뀐 것만 받아오기. 표식(syncToken)이 없으면 오늘 기준 앞뒤로 훑습니다.
 export async function listChanges(env, store, calId, syncToken) {
+    const dl = store && store.deadline;
     const q = new URLSearchParams({ maxResults: '250', showDeleted: 'true', singleEvents: 'true' });
     if (syncToken) q.set('syncToken', syncToken);
     else {
@@ -237,6 +287,7 @@ export async function listChanges(env, store, calId, syncToken) {
     }
     let page = '', items = [], next = null, guard = 0;
     do {
+        if (page && dl && Date.now() > dl) throw deferredError();     // 여러 쪽짜리는 다음 맞추기에서 처음부터 다시 받습니다(표식 그대로)
         if (page) q.set('pageToken', page); else q.delete('pageToken');
         const r = await gapiGetRetry(env, store, `/calendars/${enc(calId)}/events?${q.toString()}`);
         items = items.concat(r.items || []);
@@ -467,10 +518,21 @@ export async function syncPush(env, store, ctx) {
     const mark = await store.syncState('__push');
     const since = (mark && mark.sync_token) || '1970-01-01T00:00:00Z';
     const startedAt = new Date().toISOString();
-    const out = { sent: 0, created: 0, deleted: 0, skipped: 0, errors: [] };
+    const out = { sent: 0, created: 0, deleted: 0, skipped: 0, errors: [], deferred: 0 };
 
-    const rows = await store.call('GET', `schedules?select=id,data,updated_at&updated_at=gt.${encodeURIComponent(since)}&order=updated_at.asc&limit=300`);
-    for (const r of (rows || [])) {
+    const PUSH_LIMIT = 300;
+    const rows = (await store.call('GET', `schedules?select=id,data,updated_at&updated_at=gt.${encodeURIComponent(since)}&order=updated_at.asc&limit=${PUSH_LIMIT}`)) || [];
+    // 다음 표식 (v1.1.83): 다 보냈으면 시작 시각, 시간이 다 돼 멈췄으면 못 보낸 첫 일정 바로 앞(1ms 전)까지만 —
+    // 다음 맞추기에서 그 일정부터 다시 봅니다(앞 일정이 한 번 더 보여도 내용이 같으면 건너뜀). 300개를 꽉 채워 받았으면 마지막 일정까지만.
+    let nextMark = rows.length >= PUSH_LIMIT ? rows[rows.length - 1].updated_at : startedAt;
+    for (let ri = 0; ri < rows.length; ri++) {
+        const r = rows[ri];
+        if (pastSoft(store)) {
+            const t = Date.parse(r.updated_at);
+            nextMark = Number.isFinite(t) ? new Date(t - 1).toISOString() : since;
+            out.deferred = rows.length - ri;
+            break;
+        }
         const s = Object.assign({ id: r.id }, r.data);
         try {
             // 취소 · 삭제 표시한 일정 (2026-10-30) — 그룹웨어에는 '취소됨 · 삭제됨' 으로 남기고 구글에서는 지웁니다. 되살리면 새로 만듭니다.
@@ -505,8 +567,8 @@ export async function syncPush(env, store, ctx) {
         }
     }
 
-    // 그룹웨어에서 지운 일정 → 구글에서도 지웁니다
-    try {
+    // 그룹웨어에서 지운 일정 → 구글에서도 지웁니다 (시간이 다 됐으면 다음 맞추기에서)
+    if (!pastSoft(store)) try {
         const ids = new Set(((await store.call('GET', 'schedules?select=id&limit=5000')) || []).map(x => x.id));
         const links = (await store.call('GET', 'gcal_links?select=kob_id,google_calendar_id,google_event_id&limit=5000')) || [];
         for (const l of links) {
@@ -517,7 +579,7 @@ export async function syncPush(env, store, ctx) {
         }
     } catch (e) { out.errors.push({ id: '(삭제 확인)', error: e.message }); }
 
-    await store.saveSyncState({ google_calendar_id: '__push', sync_token: startedAt, last_sync_at: startedAt, last_error: out.errors.length ? out.errors[0].error : null });
+    await store.saveSyncState({ google_calendar_id: '__push', sync_token: nextMark, last_sync_at: startedAt, last_error: out.errors.length ? out.errors[0].error : null });
     return out;
 }
 
@@ -527,7 +589,7 @@ export async function syncPush(env, store, ctx) {
 // ---------------------------------------------------------------------------
 const PULL_PARALLEL = 6;                 // 구글에 동시에 묻는 캘린더 수
 export async function syncPull(env, store, ctx) {
-    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [], fetchMs: 0, stateSkipped: 0 };
+    const out = { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [], fetchMs: 0, stateSkipped: 0, deferred: 0 };
     const cals = (await store.calendars() || []).filter(c => c.google_calendar_id);
 
     // 구글에 묻는 부분만 PULL_PARALLEL 개씩 동시에 합니다 (v1.1.69 — 캘린더 47개를 순서대로 물으면 23초 걸렸음).
@@ -539,10 +601,13 @@ export async function syncPull(env, store, ctx) {
         let next = 0;
         const worker = async () => {
             while (next < cals.length) {
+                if (pastSoft(store)) return;                        // 시간이 다 됨 — 남은 캘린더는 다음 맞추기에서 (v1.1.83)
                 const i = next++;
                 const calId = cals[i].google_calendar_id, t = Date.now();
+                let dbMs = 0;
                 try {
                     const st = await store.syncState(calId);
+                    dbMs = Date.now() - t;                              // 상태 읽기(Supabase)에 걸린 시간 — 느릴 때 구글 탓인지 가려 보려고
                     let res, reset = false;
                     try { res = await listChanges(env, store, calId, st && st.sync_token); }
                     catch (e) {
@@ -550,8 +615,8 @@ export async function syncPull(env, store, ctx) {
                         res = await listChanges(env, store, calId, null);      // 표식이 낡으면 처음부터 다시
                         reset = true;                                          // 새 표식을 꼭 저장해야 합니다
                     }
-                    fetched[i] = { st, res, reset, ms: Date.now() - t };
-                } catch (e) { fetched[i] = { err: e, ms: Date.now() - t }; }
+                    fetched[i] = { st, res, reset, ms: Date.now() - t, dbMs };
+                } catch (e) { fetched[i] = { err: e, ms: Date.now() - t, dbMs }; }
             }
         };
         await Promise.all(Array.from({ length: Math.min(PULL_PARALLEL, cals.length) }, worker));
@@ -561,12 +626,16 @@ export async function syncPull(env, store, ctx) {
     for (let ci = 0; ci < cals.length; ci++) {
         const cal = cals[ci], f = fetched[ci];
         const calId = cal.google_calendar_id;
+        // 시간이 다 돼 묻지 못했거나(여러 쪽 받다 멈춤 포함) 상한으로 끊긴 캘린더 — 오류로 남기지 않고 표식도 그대로, 다음 맞추기에서 받습니다.
+        // 이미 받아 온 캘린더는 시간이 지났어도 처리합니다(버리면 느린 날 아무것도 못 맞춤). 처리 중 상한에 닿으면 남은 요청이 끊겨 넘김으로 셉니다.
+        if (!f || (f.err && (f.err.deferred || f.err.capped)) || (store.signal && store.signal.aborted)) { out.deferred++; continue; }
         const tCal = Date.now();                      // 캘린더 하나에 걸린 시간 (속도 측정용, v1.1.68)
         try {
             if (f.err) throw f.err;
             const st = f.st, res = f.res;
 
             for (const ev of res.items) {
+                if (store.signal && store.signal.aborted) throw deferredError();   // 처리 중 상한 — 표식을 저장하지 않으니 다음에 다시(이미 한 것은 내용이 같아 건너뜀)
                 // 반복 일정의 회차(singleEvents 로 펼쳐져 옴) — 우리가 보낸 반복이면 원래 일정을 덮지 않습니다 (2026-10-12).
                 // 폰에서 한 회차만 지웠으면 그 날을 원래 일정의 '지운 회차' 로 남깁니다.
                 if (ev.recurringEventId) {
@@ -617,10 +686,11 @@ export async function syncPull(env, store, ctx) {
             if (res.items.length === 0 && !f.reset && st && st.sync_token && !st.last_error) out.stateSkipped++;
             else await store.saveSyncState({ google_calendar_id: calId, sync_token: res.syncToken || (st && st.sync_token) || null, last_sync_at: new Date().toISOString(), last_error: null });
         } catch (e) {
+            if (e.deferred || e.capped) { out.deferred++; continue; }
             out.errors.push({ calendar: cal.key, error: e.message });
             await store.saveSyncState({ google_calendar_id: calId, last_error: e.message, last_sync_at: new Date().toISOString() }).catch(() => {});
         }
-        out.calMs.push([cal.key, f.ms + (Date.now() - tCal)]);
+        out.calMs.push([cal.key, f.ms + (Date.now() - tCal), f.dbMs || 0]);
     }
     return out;
 }
@@ -629,7 +699,9 @@ export async function syncPull(env, store, ctx) {
 // 예전 20초일 때는 일정 화면을 연 사람마다 1분마다 47개 캘린더를 다시 물어 예약 실행과 겹쳐 돌았음
 // (12/9 운영: 화면 요청 하루 40건 · 조회 90% 6.7초, 하루 최대 1회 20.9초 중 구글 조회 19.4초).
 // 예약 실행이 멈추면 55초 뒤부터는 화면이 대신 맞춥니다. 관리자 [지금 맞추기](force)는 기다리지 않습니다.
-export const BROWSER_SYNC_GAP_MS = 55000;
+// v1.1.83: 55초 → 120초. 예약 실행도 1분 간격이라 55초면 화면 요청 10번 중 1번꼴로 예약 실행과 같이 47개를 다시 물었음
+// (12/10 운영: 일정 화면 최근 1시간 보고 6건 모두 화면 맞추기 7~8초, 일정 조회 90% 1.03초 · 전날 172ms). 이제 예약 실행이 한 번 이상 빠졌을 때만 화면이 맞춥니다.
+export const BROWSER_SYNC_GAP_MS = 120000;
 // 마지막 맞추기 시작(__push 의 last_sync_at)이 gapMs 안이면 true
 export function recentlySynced(mark, gapMs, now = Date.now()) {
     if (!gapMs || !mark || !mark.last_sync_at) return false;
@@ -641,7 +713,8 @@ export function recentlySynced(mark, gapMs, now = Date.now()) {
 // 부르는 곳이 셋입니다: 1분마다 도는 예약 실행 · 일정 화면을 보고 있는 브라우저 · 관리자의 [지금 맞추기].
 // 여럿이 동시에 불러도 구글을 들볶지 않도록, 방금 돌았으면 건너뜁니다(minGapMs).
 export async function syncBoth(env, opts) {
-    const store = gcalStore(env);
+    const runAc = new AbortController();
+    const store = gcalStore(env, { signal: runAc.signal });
     const acc = await store.account();
     if (!acc || !acc.refresh_token) return { ok: false, error: '구글 계정이 연결되지 않았습니다.' };
 
@@ -651,15 +724,28 @@ export async function syncBoth(env, opts) {
         if (recentlySynced(mark, gap)) return { ok: true, skipped: '방금 동기화되었습니다.' };
     }
     const t0 = Date.now();
-    const ctx = await buildContext(env, store);
-    const t1 = Date.now();
-    const push = await syncPush(env, store, ctx);
-    const t2 = Date.now();
-    const pull = await syncPull(env, store, ctx);
+    store.deadline = t0 + syncTimes.soft;                                    // 이 뒤로는 새로 시작하지 않음 (v1.1.83)
+    const hardTimer = setTimeout(() => runAc.abort(), syncTimes.hard);       // 이때는 남은 요청도 모두 끊음
+    let ctx = null, push = null, pull = null, tBuild = 0, tPush = 0, capped = '';
+    try {
+        ctx = await buildContext(env, store);
+        tBuild = Date.now();
+        push = await syncPush(env, store, ctx);
+        tPush = Date.now();
+        pull = await syncPull(env, store, ctx);
+    } catch (e) {
+        if (!(e.capped || runAc.signal.aborted)) throw e;
+        capped = e.message;                                                  // 상한에 닿음 — 저장 못 한 것은 다음 맞추기에서 다시
+    } finally { clearTimeout(hardTimer); }
     const t3 = Date.now();
-    const ms = { total: t3 - t0, build: t1 - t0, push: t2 - t1, pull: t3 - t2, fetch: pull.fetchMs || 0, skipSave: pull.stateSkipped || 0, cals: (pull.calMs || []).length };
-    await recordTiming(store, ms, pull.calMs, (opts && opts.source) || '');
-    return { ok: true, push, pull, ms };
+    push = push || { sent: 0, created: 0, deleted: 0, skipped: 0, errors: [], deferred: 0 };
+    pull = pull || { added: 0, updated: 0, deleted: 0, skipped: 0, errors: [], calMs: [], fetchMs: 0, stateSkipped: 0, deferred: 0 };
+    const end1 = tBuild || t3, end2 = tPush || (tBuild ? t3 : end1);
+    const ms = { total: t3 - t0, build: end1 - t0, push: end2 - end1, pull: t3 - end2,
+        fetch: pull.fetchMs || 0, skipSave: pull.stateSkipped || 0, cals: (pull.calMs || []).length,
+        deferred: (push.deferred || 0) + (pull.deferred || 0), capped: capped ? 1 : 0 };
+    await recordTiming(gcalStore(env), ms, pull.calMs, (opts && opts.source) || '');   // 기록은 상한과 무관하게 남깁니다
+    return { ok: true, push, pull, ms, capped: capped || undefined };
 }
 
 // 속도 측정 (v1.1.68) — 동기화가 왜 느린지 숫자로 보려고, 최근 24시간 중 가장 오래 걸린 1회를 남깁니다.
@@ -674,7 +760,7 @@ export async function recordTiming(store, ms, calMs, source) {
             try { curTotal = Number(JSON.parse(cur.sync_token).total) || 0; } catch (e) { curTotal = 0; }
         }
         if (fresh && ms.total <= curTotal) return;
-        const slow = (calMs || []).slice().sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => ({ k: x[0], ms: x[1] }));
+        const slow = (calMs || []).slice().sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => ({ k: x[0], ms: x[1], db: x[2] || 0 }));   // db = 그중 상태 읽기(Supabase) 시간 (v1.1.83)
         await store.saveSyncState({ google_calendar_id: '__timing_max', sync_token: JSON.stringify(Object.assign({}, ms, { src: source, slow })), last_sync_at: new Date().toISOString(), last_error: null });
     } catch (e) { /* 측정 기록 실패는 무시 */ }
 }
