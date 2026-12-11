@@ -41,6 +41,8 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { fail++
         { user_id: 'u2', data: { mode: 'calendar', n: 30, p90: 200, boot_ms: 1800, mobile: 0, slow: [{ q: 'rest:schedules', ms: 900 }] } }
     ];
     timingRows = [{ sync_token: JSON.stringify({ total: 4700, build: 200, push: 550, pull: 3900, fetch: 3400, skipSave: 47, cals: 47, src: 'cron', slow: [{ k: 'cal:personal:a@b.c', ms: 900 }] }), last_sync_at: '2026-12-05T00:00:00Z' }];
+    timingRows[0].google_calendar_id = '__timing_max';
+    timingRows.unshift({ google_calendar_id: '__timing_day', sync_token: JSON.stringify({ day: '2026-12-05', n: 2, sum: 9000, over10: 1, prev: null }), last_sync_at: '2026-12-05T01:00:00Z' });
     r = await get('?minutes=1440');
     ok(r.ok === true && r.users === 5 && r.p90_ms === 120, '그룹웨어 요약은 그대로');
     ok(r.calendar && r.calendar.reports === 3 && r.calendar.users === 2 && r.calendar.requests === 80, '일정 몫 — 기록 3 · 사람 2 · 조회 80');
@@ -49,6 +51,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { fail++
     ok(r.calendar.mobile_reports === 1, '휴대폰 기록 1');
     ok(r.calendar.slowest[0].q === 'api:calendar/sync' && r.calendar.slowest[0].n === 2, '느린 조회 — 동기화가 가장 느림 · 2건');
     ok(r.calendar.sync && r.calendar.sync.total === 4700 && r.calendar.sync.skipSave === 47 && r.calendar.sync.at === '2026-12-05T00:00:00Z', '구글 동기화 측정(합계 · 건너뜀) 포함');
+    ok(r.calendar.sync.days && r.calendar.sync.days.today.avg === 4500 && r.calendar.sync.days.today.over10 === 1 && r.calendar.sync.days.prev === null, '하루 평균 · 10초 넘은 횟수 포함 (v1.1.84)');
     ok(!('slow' in r.calendar.sync) && !('src' in r.calendar.sync), '동기화 측정에서 캘린더 이름 · 부른 곳은 내보내지 않음');
     ok(!JSON.stringify(r.calendar).includes('u1') && !JSON.stringify(r.calendar).includes('u2'), '사람 번호는 내보내지 않음');
     const lc = calls.filter(c => /gw_speed_log/.test(c.u)).pop();

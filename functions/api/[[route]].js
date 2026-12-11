@@ -343,7 +343,7 @@ export async function onRequest(context) {
                 const since = new Date(Date.now() - minutes * 60000).toISOString();
                 const [lr, tr] = await Promise.all([
                     fetch(base + '/rest/v1/gw_speed_log?select=user_id,data&at=gte.' + encodeURIComponent(since) + '&data->>mode=eq.calendar&limit=5000', { headers: hd }),
-                    fetch(base + '/rest/v1/gcal_state?select=sync_token,last_sync_at&google_calendar_id=eq.__timing_max', { headers: hd })
+                    fetch(base + '/rest/v1/gcal_state?select=google_calendar_id,sync_token,last_sync_at&google_calendar_id=in.(__timing_max,__timing_day)', { headers: hd })
                 ]);
                 const rows = lr.ok ? ((await lr.json()) || []) : [];
                 const med = (a) => { a = a.filter(v => Number.isFinite(v)).sort((x, y) => x - y); return a.length ? Math.round(a[Math.floor((a.length - 1) / 2)]) : null; };
@@ -352,8 +352,10 @@ export async function onRequest(context) {
                 rows.forEach(x => ((x.data && x.data.slow) || []).forEach(sl => { if (sl && sl.q && Number.isFinite(Number(sl.ms))) { if (!byQ.has(sl.q)) byQ.set(sl.q, []); byQ.get(sl.q).push(Number(sl.ms)); } }));
                 let sync = null;
                 if (tr.ok) {
-                    const t = ((await tr.json()) || [])[0];
+                    const trs = (await tr.json()) || [];
+                    const t = trs.find(x => x.google_calendar_id !== '__timing_day'), td = trs.find(x => x.google_calendar_id === '__timing_day');
                     if (t && t.sync_token) { try { sync = Object.assign({}, JSON.parse(t.sync_token), { at: t.last_sync_at }); delete sync.slow; delete sync.src; } catch (e) { sync = null; } }
+                    if (sync && td) sync.days = gcal.dayStats(td.sync_token);      // 하루 평균 (v1.1.84)
                 }
                 calendar = {
                     reports: rows.length,

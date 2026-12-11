@@ -374,7 +374,7 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
         try {
             const out = await G.syncPull({ GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' }, st, ctx);
             const took = Date.now() - t0;
-            eq('기본 시간 제한 5초', G.PULL_TIMEOUT_MS, 5000);
+            eq('기본 시간 제한 2.5초 (v1.1.84, 예전 5초)', G.PULL_TIMEOUT_MS, 2500);
             ok('답 없는 캘린더 때문에 끝없이 기다리지 않는다 (제한 0.15초 × 2번 안쪽)', took < 1500);
             eq('답 없는 캘린더는 두 번 묻고 멈춤', calls.hang, 2);
             eq('한 번만 늦은 캘린더는 다시 물어 받음', calls.once, 2);
@@ -383,6 +383,53 @@ const fakeStore = { storeValue: async () => USERS, calendars: async () => CALS }
             ok('답 없는 캘린더는 표식을 바꾸지 않고 오류만 남김(다음에 다시 받음)', saved.hang && saved.hang.sync_token === undefined && /응답 없음/.test(saved.hang.last_error));
             ok('나머지 캘린더는 정상(바뀐 것 없어 저장 건너뜀)', !('ok1' in saved) && !('ok2' in saved) && !('once' in saved));
         } finally { globalThis.fetch = origFetch; G.setPullTimeoutForTest(0); }
+    }
+
+    console.log('\n[15] 받기 더 빠르게 — 표식 한 번에 읽기 · 시작 캘린더 바꾸기 · 하루 평균 (v1.1.84)');
+    {
+        const cals = Array.from({ length: 47 }, (_, i) => ({ key: 'cal:' + i, google_calendar_id: 'g' + i }));
+        let bulk = 0, single = 0, failBulk = false; const asked = [], saved = [];
+        const st = {
+            calendars: async () => cals,
+            syncStates: async () => { bulk++; if (failBulk) throw new Error('읽기 실패'); return cals.slice(0, 46).map(c => ({ google_calendar_id: c.google_calendar_id, sync_token: 'tok-' + c.google_calendar_id })); },
+            syncState: async id => { single++; return { sync_token: 'tok-' + id }; },
+            saveSyncState: async r => { saved.push(r.google_calendar_id); },
+            linkByEvent: async () => null, account: async () => ({ refresh_token: 'r' })
+        };
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = async url => {
+            url = String(url);
+            const j = (status, body) => ({ ok: true, status, json: async () => body, text: async () => JSON.stringify(body) });
+            if (!url.includes('/events')) return j(200, { access_token: 'a', expires_in: 3600 });
+            const k = decodeURIComponent(url.split('/calendars/')[1].split('/events')[0]);
+            asked.push([k, (url.match(/syncToken=([^&]*)/) || [])[1] || '']);
+            return j(200, { items: [], nextSyncToken: 'n' });
+        };
+        const env2 = { GOOGLE_CLIENT_ID: 'i', GOOGLE_CLIENT_SECRET: 's' };
+        const origRandom = Math.random;
+        try {
+            G.forgetToken(); Math.random = () => 0.5;
+            const out = await G.syncPull(env2, st, ctx);
+            eq('표식은 한 번에 읽는다', bulk, 1); eq('캘린더마다 따로 읽지 않는다', single, 0);
+            eq('47곳을 모두 한 번씩 묻는다', new Set(asked.map(x => x[0])).size + '/' + asked.length, '47/47');
+            ok('각자 자기 표식으로 묻는다 · 표식 없는 곳은 처음부터', asked.every(([k, t]) => k === 'g46' ? t === '' : t === 'tok-' + k));
+            eq('시작하는 캘린더가 바뀐다 (가운데부터)', asked[0][0], 'g23');
+            eq('오류 없음', out.errors.length, 0); eq('표식 없던 곳만 저장', saved.join(','), 'g46');
+            failBulk = true; asked.length = 0; G.forgetToken();
+            const out2 = await G.syncPull(env2, st, ctx);
+            eq('한 번에 읽기가 실패하면 예전처럼 하나씩', single, 47); eq('그래도 오류 없이 모두 받음', out2.errors.length + '/' + asked.length, '0/47');
+        } finally { globalThis.fetch = origFetch; Math.random = origRandom; G.forgetToken(); }
+
+        const box = {};
+        const ds = { syncState: async k => box[k] || null, saveSyncState: async r => { box[r.google_calendar_id] = r; } };
+        const t = Date.parse('2026-12-11T14:50:00Z');                      // 한국 12/11 23:50
+        await G.recordDay(ds, 4000, t); await G.recordDay(ds, 12000, t + 60000); await G.recordDay(ds, 3000, t + 20 * 60000);   // 세 번째는 12/12
+        const d = G.dayStats(box.__timing_day.sync_token);
+        eq('한국 날짜로 나눈다 · 오늘', JSON.stringify(d.today), JSON.stringify({ day: '2026-12-12', n: 1, avg: 3000, over10: 0 }));
+        eq('전날 평균 · 10초 넘은 횟수', JSON.stringify(d.prev), JSON.stringify({ day: '2026-12-11', n: 2, avg: 8000, over10: 1 }));
+        eq('기록이 깨졌으면 없음', G.dayStats('x'), null);
+        let threw = false; try { await G.recordDay({ syncState: async () => { throw new Error('x'); } }, 1); } catch (e) { threw = true; }
+        ok('기록 실패는 동기화를 막지 않는다', !threw);
     }
 
     console.log('\n[화면 맞추기 간격] 예약 실행이 1분마다 맞추므로 화면은 120초 안이면 건너뜀 (v1.1.83, 예전 55초)');
